@@ -69,6 +69,17 @@ class NotFoundError(AppError):
         )
 
 
+class AuditPersistenceError(AppError):
+    """Raised when a mandatory security audit write fails."""
+
+    def __init__(self, message: str = "Failed to record mandatory audit event.") -> None:
+        super().__init__(
+            message,
+            code="audit_persistence_error",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
+
+
 def _error_payload(code: str, message: str, details: object | None = None) -> dict[str, object]:
     payload: dict[str, object] = {"error": {"code": code, "message": message}}
     if details is not None:

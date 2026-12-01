@@ -5,8 +5,11 @@ import { NAVIGATION_ITEMS } from "./app/navigation";
 import { LoadingSpinner } from "./components/ui/States";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
 import { LoginPage } from "./features/auth/LoginPage";
+import { AuditLogsPage } from "./features/audit/AuditLogsPage";
 import { DashboardPage } from "./features/dashboard/DashboardPage";
 import { ModulePlaceholderPage } from "./features/placeholders/ModulePlaceholderPage";
+import { TargetDetailPage } from "./features/targets/TargetDetailPage";
+import { TargetsPage } from "./features/targets/TargetsPage";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -36,6 +39,9 @@ function ProtectedRoutes() {
     <Routes>
       <Route element={<AppShell />}>
         <Route path="/" element={<DashboardPage />} />
+        <Route path="/targets" element={<TargetsPage />} />
+        <Route path="/targets/:id" element={<TargetDetailPage />} />
+        <Route path="/audit-logs" element={<AuditLogsPage />} />
         {NAVIGATION_ITEMS.filter((item) => !item.implemented).map((item) => (
           <Route
             key={item.path}

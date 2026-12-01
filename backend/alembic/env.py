@@ -7,7 +7,7 @@ from sqlalchemy import engine_from_config, pool
 from alembic import context
 from app.core.config import get_settings
 from app.db.base import Base
-from app.models import User  # noqa: F401 — ensure metadata registers all ORM models
+from app.models import AuditLog, ScopePolicy, Target, User  # noqa: F401 — register ORM models
 
 config = context.config
 

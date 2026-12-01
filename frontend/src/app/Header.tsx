@@ -14,7 +14,11 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
   const location = useLocation();
 
   const currentNav =
-    NAVIGATION_ITEMS.find((item) => item.path === location.pathname) ?? NAVIGATION_ITEMS[0];
+    NAVIGATION_ITEMS.find(
+      (item) =>
+        item.path === location.pathname ||
+        (item.path !== "/" && location.pathname.startsWith(`${item.path}/`)),
+    ) ?? NAVIGATION_ITEMS[0];
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface px-4 lg:px-6">

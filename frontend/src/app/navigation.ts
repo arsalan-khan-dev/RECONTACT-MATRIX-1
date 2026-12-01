@@ -41,8 +41,8 @@ export const NAVIGATION_ITEMS: NavItem[] = [
     group: "Operations",
     icon: Crosshair,
     phase: "Phase 2",
-    implemented: false,
-    summary: "Target onboarding, authorization attestation, scope rules, and encrypted test accounts.",
+    implemented: true,
+    summary: "Target onboarding, authorization attestation, scope policies, and simulation.",
   },
   {
     path: "/assessments",
@@ -131,8 +131,8 @@ export const NAVIGATION_ITEMS: NavItem[] = [
     group: "Governance",
     icon: ScrollText,
     phase: "Phase 2",
-    implemented: false,
-    summary: "Append-only governance log of scope blocks, approvals, and assessment actions.",
+    implemented: true,
+    summary: "Append-only governance log of authentication, target, scope, and RBAC events.",
   },
   {
     path: "/settings",

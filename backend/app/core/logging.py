@@ -6,36 +6,14 @@ from typing import Any
 
 import structlog
 
-_SENSITIVE_KEY_FRAGMENTS = (
-    "password",
-    "secret",
-    "token",
-    "authorization",
-    "cookie",
-    "api_key",
-    "apikey",
-    "credential",
-)
+from app.core.sanitization import sanitize_mapping
 
 
 def _redact_sensitive_values(
     _logger: Any, _method_name: str, event_dict: dict[str, Any]
 ) -> dict[str, Any]:
     """Mask sensitive fields recursively before log serialization."""
-    return _sanitize_mapping(event_dict)
-
-
-def _sanitize_mapping(data: dict[str, Any]) -> dict[str, Any]:
-    sanitized: dict[str, Any] = {}
-    for key, value in data.items():
-        lowered = key.lower()
-        if any(fragment in lowered for fragment in _SENSITIVE_KEY_FRAGMENTS):
-            sanitized[key] = "[REDACTED]"
-        elif isinstance(value, dict):
-            sanitized[key] = _sanitize_mapping(value)
-        else:
-            sanitized[key] = value
-    return sanitized
+    return sanitize_mapping(event_dict)
 
 
 def configure_logging(log_level: str = "INFO") -> None:
