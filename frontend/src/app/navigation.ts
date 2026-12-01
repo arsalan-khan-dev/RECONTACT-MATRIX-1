@@ -1,0 +1,146 @@
+import {
+  Activity,
+  CheckSquare,
+  Crosshair,
+  FileBarChart2,
+  Globe,
+  History,
+  LayoutDashboard,
+  Network,
+  ScrollText,
+  Server,
+  Settings,
+  ShieldAlert,
+  Webhook,
+  type LucideIcon,
+} from "lucide-react";
+
+export interface NavItem {
+  path: string;
+  label: string;
+  group: "Overview" | "Operations" | "Surface & Testing" | "Intelligence & Output" | "Governance";
+  icon: LucideIcon;
+  phase: string;
+  implemented: boolean;
+  summary: string;
+}
+
+export const NAVIGATION_ITEMS: NavItem[] = [
+  {
+    path: "/",
+    label: "Dashboard",
+    group: "Overview",
+    icon: LayoutDashboard,
+    phase: "Phase 1",
+    implemented: true,
+    summary: "Platform health, authenticated session status, and phase readiness.",
+  },
+  {
+    path: "/targets",
+    label: "Targets & Scope",
+    group: "Operations",
+    icon: Crosshair,
+    phase: "Phase 2",
+    implemented: false,
+    summary: "Target onboarding, authorization attestation, scope rules, and encrypted test accounts.",
+  },
+  {
+    path: "/assessments",
+    label: "Assessments",
+    group: "Operations",
+    icon: Activity,
+    phase: "Phase 3",
+    implemented: false,
+    summary: "Assessment orchestration, live job progress, pause/stop controls, and history.",
+  },
+  {
+    path: "/approvals",
+    label: "Approval Queue",
+    group: "Operations",
+    icon: CheckSquare,
+    phase: "Phase 5",
+    implemented: false,
+    summary: "Human-in-the-Loop review and authorization for Tier 2 active validation tests.",
+  },
+  {
+    path: "/reconnaissance",
+    label: "Reconnaissance",
+    group: "Surface & Testing",
+    icon: Globe,
+    phase: "Phase 3",
+    implemented: false,
+    summary: "Controlled Playwright crawler, DOM/form mapping, and framework detection.",
+  },
+  {
+    path: "/assets",
+    label: "Assets & Endpoints",
+    group: "Surface & Testing",
+    icon: Server,
+    phase: "Phase 3",
+    implemented: false,
+    summary: "Normalized host, page, parameter, and REST endpoint inventory.",
+  },
+  {
+    path: "/web-assessment",
+    label: "Web Assessment",
+    group: "Surface & Testing",
+    icon: Network,
+    phase: "Phase 4",
+    implemented: false,
+    summary: "Conservative OWASP ZAP and approved Nuclei template execution.",
+  },
+  {
+    path: "/api-assessment",
+    label: "API Assessment",
+    group: "Surface & Testing",
+    icon: Webhook,
+    phase: "Phase 4",
+    implemented: false,
+    summary: "OpenAPI spec ingestion, auth/header checks, and controlled BOLA/BFLA validation.",
+  },
+  {
+    path: "/findings",
+    label: "Findings",
+    group: "Intelligence & Output",
+    icon: ShieldAlert,
+    phase: "Phase 6",
+    implemented: false,
+    summary: "Deduplicated findings, CVSS v3.1 scoring, evidence, and advisory AI triage.",
+  },
+  {
+    path: "/reports",
+    label: "Reports",
+    group: "Intelligence & Output",
+    icon: FileBarChart2,
+    phase: "Phase 6",
+    implemented: false,
+    summary: "Technical, executive, API, and remediation report generation (HTML/PDF/JSON/MD).",
+  },
+  {
+    path: "/history",
+    label: "Assessment History",
+    group: "Intelligence & Output",
+    icon: History,
+    phase: "Phase 6",
+    implemented: false,
+    summary: "Cross-run comparison tracking New, Persisting, and Resolved findings.",
+  },
+  {
+    path: "/audit-logs",
+    label: "Audit Logs",
+    group: "Governance",
+    icon: ScrollText,
+    phase: "Phase 2",
+    implemented: false,
+    summary: "Append-only governance log of scope blocks, approvals, and assessment actions.",
+  },
+  {
+    path: "/settings",
+    label: "Settings",
+    group: "Governance",
+    icon: Settings,
+    phase: "Phase 2+",
+    implemented: false,
+    summary: "Operator preferences, rate defaults, and AI provider status.",
+  },
+];
