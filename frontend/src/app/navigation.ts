@@ -50,8 +50,8 @@ export const NAVIGATION_ITEMS: NavItem[] = [
     group: "Operations",
     icon: Activity,
     phase: "Phase 3",
-    implemented: false,
-    summary: "Assessment orchestration, live job progress, pause/stop controls, and history.",
+    implemented: true,
+    summary: "Assessment governance records, approval lifecycle, and pinned scope details.",
   },
   {
     path: "/approvals",
@@ -103,9 +103,9 @@ export const NAVIGATION_ITEMS: NavItem[] = [
     label: "Findings",
     group: "Intelligence & Output",
     icon: ShieldAlert,
-    phase: "Phase 6",
-    implemented: false,
-    summary: "Deduplicated findings, CVSS v3.1 scoring, evidence, and advisory AI triage.",
+    phase: "Phase 3",
+    implemented: true,
+    summary: "Synthetic findings, evidence metadata, remediation, and risk summaries.",
   },
   {
     path: "/reports",

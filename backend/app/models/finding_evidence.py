@@ -1,0 +1,65 @@
+"""Synthetic FindingEvidence metadata ORM model."""
+
+from enum import StrEnum
+from typing import TYPE_CHECKING
+from uuid import UUID
+
+from sqlalchemy import Enum, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
+
+if TYPE_CHECKING:
+    from app.models.finding import Finding
+    from app.models.user import User
+
+
+class EvidenceType(StrEnum):
+    """Classification of synthetic or sanitized evidence metadata."""
+
+    SYNTHETIC_OBSERVATION = "synthetic_observation"
+    CONFIGURATION_NOTE = "configuration_note"
+    HEADER_SNAPSHOT = "header_snapshot"
+    SCHEMA_REFERENCE = "schema_reference"
+
+
+def _enum_values(enum_cls: type[StrEnum]) -> list[str]:
+    return [member.value for member in enum_cls]
+
+
+class FindingEvidence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
+    """Inert synthetic evidence metadata record linked to a Finding."""
+
+    __tablename__ = "finding_evidence"
+    __table_args__ = (
+        UniqueConstraint(
+            "finding_id", "evidence_reference", name="uq_finding_evidence_ref"
+        ),
+    )
+
+    finding_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("findings.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    evidence_reference: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_type: Mapped[EvidenceType] = mapped_column(
+        Enum(EvidenceType, name="evidence_type", values_callable=_enum_values),
+        nullable=False,
+    )
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    provenance: Mapped[str] = mapped_column(String(80), nullable=False)
+    integrity_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    created_by: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+
+    finding: Mapped["Finding"] = relationship(
+        "Finding", back_populates="evidence_items"
+    )
+    creator: Mapped["User"] = relationship("User", foreign_keys=[created_by])

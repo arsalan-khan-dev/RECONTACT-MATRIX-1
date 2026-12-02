@@ -44,7 +44,8 @@ const policySchema = z.object({
   }, "Expiration must be a valid future date/time."),
 });
 
-type PolicyFormValues = z.infer<typeof policySchema>;
+type PolicyFormInputValues = z.input<typeof policySchema>;
+type PolicyFormValues = z.output<typeof policySchema>;
 
 function toLocalDatetimeInput(iso: string): string {
   const dt = new Date(iso);
@@ -70,7 +71,7 @@ export function ScopePolicyFormModal({
   const [apiError, setApiError] = useState<string | null>(null);
   const isEditing = Boolean(initialPolicy);
 
-  const form = useForm<PolicyFormValues>({
+  const form = useForm<PolicyFormInputValues, unknown, PolicyFormValues>({
     resolver: zodResolver(policySchema),
   });
 

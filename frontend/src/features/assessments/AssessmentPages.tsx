@@ -1,0 +1,549 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, ClipboardCheck, Pencil, Plus, ShieldCheck } from "lucide-react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { Badge } from "../../components/ui/Badge";
+import { Button } from "../../components/ui/Button";
+import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/Card";
+import { DataTable, type TableColumn } from "../../components/ui/DataTable";
+import { FormField, Input } from "../../components/ui/FormField";
+import { Pagination } from "../../components/ui/Pagination";
+import { PermissionDenied } from "../../components/ui/PermissionDenied";
+import { Select } from "../../components/ui/Select";
+import { ErrorState } from "../../components/ui/States";
+import { ApiClientError, apiClient } from "../../lib/apiClient";
+import { assessmentStatusTone } from "../../lib/statusBadges";
+import { useAuth } from "../auth/AuthContext";
+import { AssessmentFormModal } from "./AssessmentFormModal";
+import type { TargetRead } from "../../types/governance";
+import type {
+  AssessmentCreatePayload,
+  AssessmentRead,
+  AssessmentStatus,
+  AssessmentType,
+  AssessmentUpdatePayload,
+} from "../../types/phase3";
+
+const PAGE_SIZE = 10;
+const NO_TARGETS: TargetRead[] = [];
+
+function isForbidden(error: unknown): boolean {
+  return error instanceof ApiClientError && error.status === 403;
+}
+
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback;
+}
+
+function timestamp(value: string | null): string {
+  return value ? new Date(value).toLocaleString() : "—";
+}
+
+function LifecycleNotice() {
+  return (
+    <div className="flex items-start gap-2.5 rounded-lg border border-border bg-surface px-4 py-3 text-xs text-text-secondary">
+      <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+      <span>
+        Assessments are governance and record-management workflows only. Lifecycle actions do not
+        start automated scanning, crawling, probing, or target network requests.
+      </span>
+    </div>
+  );
+}
+
+function ReviewDialog({
+  decision,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  decision: "approve" | "reject" | null;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (decision: "approve" | "reject", note: string) => void;
+}) {
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    if (decision) setNote("");
+  }, [decision]);
+  if (!decision) return null;
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="assessment-review-title"
+    >
+      <div className="w-full max-w-md space-y-4 rounded-lg border border-border bg-card p-5">
+        <h2 id="assessment-review-title" className="text-sm font-semibold text-text-primary">
+          {decision === "approve" ? "Approve assessment" : "Return assessment to draft"}
+        </h2>
+        {decision === "reject" && (
+          <FormField id="assessment-review-note" label="Review note (required)">
+            <textarea
+              id="assessment-review-note"
+              minLength={3}
+              maxLength={1000}
+              required
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              className="min-h-24 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+            />
+          </FormField>
+        )}
+        {decision === "approve" && (
+          <p className="text-xs text-text-secondary">
+            Approval records the administrative decision; it does not initiate any automated
+            assessment activity.
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" size="sm" onClick={onClose}>
+            Close
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            loading={busy}
+            disabled={decision === "reject" && note.trim().length < 3}
+            onClick={() => onSubmit(decision, note.trim())}
+          >
+            {decision === "approve" ? "Approve" : "Reject"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function AssessmentsPage() {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const canWrite = user?.role === "admin" || user?.role === "analyst";
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState<AssessmentStatus | "">("");
+  const [assessmentType, setAssessmentType] = useState<AssessmentType | "">("");
+  const [targetId, setTargetId] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<AssessmentRead | null>(null);
+  const [actionError, setActionError] = useState<unknown>(null);
+
+  const listQuery = useQuery({
+    queryKey: ["assessments", { search, status, assessmentType, targetId, offset }],
+    queryFn: () =>
+      apiClient.listAssessments({
+        search: search.trim() || undefined,
+        status: status || undefined,
+        assessment_type: assessmentType || undefined,
+        target_id: targetId || undefined,
+        limit: PAGE_SIZE,
+        offset,
+      }),
+  });
+  const targetsQuery = useQuery({
+    queryKey: ["assessment-target-options"],
+    queryFn: () => apiClient.listTargets({ limit: 100 }),
+  });
+  const activeTargets = (targetsQuery.data?.items ?? []).filter((target) => target.status === "active");
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["assessments"] });
+  const createMutation = useMutation({
+    mutationFn: (payload: AssessmentCreatePayload) => apiClient.createAssessment(payload),
+    onSuccess: invalidate,
+    onError: setActionError,
+  });
+  const updateMutation = useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: AssessmentUpdatePayload }) =>
+      apiClient.updateAssessment(id, payload),
+    onSuccess: invalidate,
+    onError: setActionError,
+  });
+
+  const columns: TableColumn<AssessmentRead>[] = [
+    {
+      key: "name",
+      header: "Assessment",
+      render: (row) => (
+        <Link className="font-medium text-brand hover:underline" to={`/assessments/${row.id}`}>
+          {row.name}
+        </Link>
+      ),
+    },
+    { key: "type", header: "Type", render: (row) => <Badge>{row.assessment_type}</Badge> },
+    {
+      key: "status",
+      header: "Status",
+      render: (row) => (
+        <Badge tone={assessmentStatusTone(row.status)} className="uppercase">
+          {row.status.replace("_", " ")}
+        </Badge>
+      ),
+    },
+    {
+      key: "created",
+      header: "Created",
+      render: (row) => (
+        <span className="font-mono text-xs text-text-secondary">{timestamp(row.created_at)}</span>
+      ),
+    },
+    {
+      key: "actions",
+      header: "Actions",
+      render: (row) => (
+        <div className="flex items-center gap-2">
+          <Link to={`/assessments/${row.id}`} className="text-xs text-brand hover:underline">
+            Details
+          </Link>
+          {canWrite && row.status === "draft" && (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Edit ${row.name}`}
+              onClick={() => {
+                setEditing(row);
+                setFormOpen(true);
+              }}
+            >
+              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  if (isForbidden(listQuery.error)) {
+    return <PermissionDenied message="Your role cannot view assessment records." />;
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg font-semibold text-text-primary">Assessments</h1>
+          <p className="text-xs text-text-secondary">Governance records and approval lifecycle.</p>
+        </div>
+        {canWrite ? (
+          <Button
+            size="sm"
+            onClick={() => {
+              setEditing(null);
+              setFormOpen(true);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+            Create Assessment
+          </Button>
+        ) : (
+          <Badge>Read-Only (Viewer)</Badge>
+        )}
+      </div>
+      <LifecycleNotice />
+      {actionError ? (
+        (isForbidden(actionError) ? (
+          <PermissionDenied message="Your role is not permitted to perform this assessment action." />
+        ) : (
+          <ErrorState title="Assessment Action Failed" message={errorText(actionError, "Request failed.")} />
+        ))
+      ) : null}
+      <Card>
+        <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Input
+            aria-label="Search assessments"
+            placeholder="Search assessments..."
+            value={search}
+            onChange={(event) => {
+              setSearch(event.target.value);
+              setOffset(0);
+            }}
+          />
+          <Select
+            aria-label="Filter assessments by status"
+            value={status}
+            onChange={(event) => {
+              setStatus(event.target.value as AssessmentStatus | "");
+              setOffset(0);
+            }}
+          >
+            <option value="">All statuses</option>
+            {["draft", "pending_approval", "approved", "in_progress", "completed", "cancelled"].map(
+              (value) => <option key={value} value={value}>{value.replace("_", " ")}</option>,
+            )}
+          </Select>
+          <Select
+            aria-label="Filter assessments by type"
+            value={assessmentType}
+            onChange={(event) => {
+              setAssessmentType(event.target.value as AssessmentType | "");
+              setOffset(0);
+            }}
+          >
+            <option value="">All types</option>
+            <option value="web">Web</option>
+            <option value="api">API</option>
+            <option value="hybrid">Hybrid</option>
+          </Select>
+          <Select
+            aria-label="Filter assessments by target"
+            value={targetId}
+            onChange={(event) => {
+              setTargetId(event.target.value);
+              setOffset(0);
+            }}
+          >
+            <option value="">All targets</option>
+            {(targetsQuery.data?.items ?? []).map((target) => (
+              <option key={target.id} value={target.id}>{target.name}</option>
+            ))}
+          </Select>
+        </CardContent>
+      </Card>
+      <div className="rounded-lg border border-border bg-card">
+        <DataTable
+          columns={columns}
+          rows={listQuery.data?.items ?? []}
+          rowKey={(row) => row.id}
+          isLoading={listQuery.isLoading}
+          error={listQuery.isError ? errorText(listQuery.error, "Unable to load assessments.") : null}
+          onRetry={() => listQuery.refetch()}
+          emptyTitle="No assessments found"
+          emptyDescription="Adjust filters or create a draft governance record."
+        />
+        {listQuery.data && (
+          <Pagination
+            total={listQuery.data.total}
+            limit={listQuery.data.limit}
+            offset={listQuery.data.offset}
+            onPageChange={setOffset}
+          />
+        )}
+      </div>
+      <AssessmentFormModal
+        open={formOpen}
+        initialAssessment={editing}
+        targets={activeTargets.length ? activeTargets : NO_TARGETS}
+        onClose={() => {
+          setFormOpen(false);
+          setEditing(null);
+        }}
+        onSubmit={async (payload, assessmentId) => {
+          setActionError(null);
+          if (assessmentId) {
+            await updateMutation.mutateAsync({
+              id: assessmentId,
+              payload: payload as AssessmentUpdatePayload,
+            });
+          } else {
+            await createMutation.mutateAsync(payload as AssessmentCreatePayload);
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+export function AssessmentDetailPage() {
+  const { id = "" } = useParams();
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const canWrite = user?.role === "admin" || user?.role === "analyst";
+  const isAdmin = user?.role === "admin";
+  const [reviewDecision, setReviewDecision] = useState<"approve" | "reject" | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [actionError, setActionError] = useState<unknown>(null);
+
+  const detailQuery = useQuery({
+    queryKey: ["assessment", id],
+    queryFn: () => apiClient.getAssessment(id),
+    enabled: Boolean(id),
+  });
+  const summaryQuery = useQuery({
+    queryKey: ["assessment-summary", id],
+    queryFn: () => apiClient.getAssessmentSummary(id),
+    enabled: Boolean(id),
+  });
+  const refresh = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["assessment", id] }),
+      queryClient.invalidateQueries({ queryKey: ["assessment-summary", id] }),
+      queryClient.invalidateQueries({ queryKey: ["assessments"] }),
+    ]);
+  };
+  const lifecycleMutation = useMutation({
+    mutationFn: (action: "submit" | "start" | "complete" | "cancel") => {
+      if (action === "submit") return apiClient.submitAssessment(id);
+      if (action === "start") return apiClient.startAssessment(id);
+      if (action === "complete") return apiClient.completeAssessment(id);
+      return apiClient.cancelAssessment(id);
+    },
+    onSuccess: refresh,
+    onError: setActionError,
+  });
+  const reviewMutation = useMutation({
+    mutationFn: ({ decision, review_note }: { decision: "approve" | "reject"; review_note?: string }) =>
+      apiClient.reviewAssessment(id, { decision, review_note }),
+    onSuccess: async () => {
+      setReviewDecision(null);
+      await refresh();
+    },
+    onError: setActionError,
+  });
+  const editMutation = useMutation({
+    mutationFn: (payload: AssessmentUpdatePayload) => apiClient.updateAssessment(id, payload),
+    onSuccess: async () => {
+      setEditOpen(false);
+      await refresh();
+    },
+    onError: setActionError,
+  });
+
+  if (detailQuery.isLoading) {
+    return <div role="status" className="py-10 text-center text-sm text-text-secondary">Loading assessment...</div>;
+  }
+  if (isForbidden(detailQuery.error)) {
+    return <PermissionDenied message="Your role cannot view assessment details." />;
+  }
+  if (detailQuery.isError || !detailQuery.data) {
+    return (
+      <ErrorState
+        title="Assessment Unavailable"
+        message={errorText(detailQuery.error, "Assessment could not be loaded.")}
+        onRetry={() => detailQuery.refetch()}
+      />
+    );
+  }
+
+  const assessment = detailQuery.data;
+  const actionErrorView = actionError ? (
+    isForbidden(actionError) ? (
+      <PermissionDenied message="Your role is not permitted to perform this assessment action." />
+    ) : (
+      <ErrorState title="Lifecycle Action Failed" message={errorText(actionError, "Request failed.")} />
+    )
+  ) : null;
+  const canSubmit = canWrite && assessment.status === "draft";
+  const canReview = isAdmin && assessment.status === "pending_approval";
+  const canStart = canWrite && assessment.status === "approved";
+  const canComplete = canWrite && assessment.status === "in_progress";
+  const canCancel = canWrite && !["completed", "cancelled"].includes(assessment.status);
+
+  return (
+    <div className="space-y-5">
+      <Link to="/assessments" className="inline-flex items-center gap-2 text-xs text-brand hover:underline">
+        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" /> Assessments
+      </Link>
+      <LifecycleNotice />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-lg font-semibold text-text-primary">{assessment.name}</h1>
+            <Badge tone={assessmentStatusTone(assessment.status)}>{assessment.status.replace("_", " ")}</Badge>
+          </div>
+          <p className="mt-1 text-xs text-text-secondary">
+            {assessment.target_name} · {assessment.assessment_type.toUpperCase()} · Record only
+          </p>
+        </div>
+        {canWrite && assessment.status === "draft" && (
+          <Button size="sm" variant="secondary" onClick={() => setEditOpen(true)}>
+            <Pencil className="h-3.5 w-3.5" aria-hidden="true" /> Edit draft
+          </Button>
+        )}
+      </div>
+      {actionErrorView}
+      <Card>
+        <CardHeader><CardTitle>Assessment Lifecycle</CardTitle></CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+            <p><span className="text-text-muted">Created:</span> {timestamp(assessment.created_at)}</p>
+            <p><span className="text-text-muted">Approved:</span> {timestamp(assessment.approved_at)}</p>
+            <p><span className="text-text-muted">Started:</span> {timestamp(assessment.started_at)}</p>
+            <p><span className="text-text-muted">Completed:</span> {timestamp(assessment.completed_at)}</p>
+            <p><span className="text-text-muted">Cancelled:</span> {timestamp(assessment.cancelled_at)}</p>
+            {assessment.cancellation_reason && (
+              <p><span className="text-text-muted">Cancellation reason:</span> {assessment.cancellation_reason}</p>
+            )}
+          </div>
+          {(canSubmit || canReview || canStart || canComplete || canCancel) && (
+            <div className="flex flex-wrap gap-2 border-t border-border pt-3">
+              {canSubmit && (
+                <Button size="sm" loading={lifecycleMutation.isPending} onClick={() => lifecycleMutation.mutate("submit")}>
+                  Submit for approval
+                </Button>
+              )}
+              {canReview && (
+                <>
+                  <Button size="sm" onClick={() => setReviewDecision("approve")}>Approve</Button>
+                  <Button size="sm" variant="danger" onClick={() => setReviewDecision("reject")}>Reject</Button>
+                </>
+              )}
+              {canStart && (
+                <Button size="sm" onClick={() => lifecycleMutation.mutate("start")}>Start record workflow</Button>
+              )}
+              {canComplete && (
+                <Button size="sm" onClick={() => lifecycleMutation.mutate("complete")}>Complete</Button>
+              )}
+              {canCancel && (
+                <Button size="sm" variant="danger" onClick={() => lifecycleMutation.mutate("cancel")}>Cancel</Button>
+              )}
+            </div>
+          )}
+          {!canWrite && <Badge>Read-Only (Viewer)</Badge>}
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader><CardTitle>Pinned Scope Policy</CardTitle></CardHeader>
+        <CardContent className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+          <p><span className="text-text-muted">Policy ID:</span> <span className="font-mono">{assessment.pinned_scope_policy.id}</span></p>
+          <p><span className="text-text-muted">Version:</span> {assessment.pinned_scope_policy.version}</p>
+          <p><span className="text-text-muted">Authorization:</span> {assessment.pinned_scope_policy.authorization_status}</p>
+          <p><span className="text-text-muted">Policy status:</span> {assessment.pinned_scope_policy.policy_status}</p>
+          <p><span className="text-text-muted">Expires:</span> {timestamp(assessment.pinned_scope_policy.expires_at)}</p>
+          <p><span className="text-text-muted">Maximum requests/sec (policy metadata):</span> {assessment.pinned_scope_policy.max_requests_per_sec}</p>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader><CardTitle>Stored Synthetic Records</CardTitle></CardHeader>
+        <CardContent>
+          {summaryQuery.isError ? (
+            isForbidden(summaryQuery.error) ? (
+              <PermissionDenied message="Your role cannot view assessment record counts." />
+            ) : (
+              <ErrorState message={errorText(summaryQuery.error, "Unable to load record counts.")} onRetry={() => summaryQuery.refetch()} />
+            )
+          ) : summaryQuery.isLoading ? (
+            <p role="status" className="text-xs text-text-secondary">Loading counts...</p>
+          ) : summaryQuery.data ? (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div><p className="text-xs text-text-muted">Findings</p><p className="text-xl font-semibold">{summaryQuery.data.total_findings}</p></div>
+              <div><p className="text-xs text-text-muted">Evidence metadata</p><p className="text-xl font-semibold">{summaryQuery.data.total_evidence}</p></div>
+              <div><p className="text-xs text-text-muted">Assessment status</p><p className="text-sm font-medium">{summaryQuery.data.status}</p></div>
+            </div>
+          ) : null}
+          <Link to={`/findings?assessment_id=${assessment.id}`} className="mt-4 inline-flex items-center gap-2 text-xs text-brand hover:underline">
+            <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" /> View synthetic findings
+          </Link>
+        </CardContent>
+      </Card>
+      <ReviewDialog
+        decision={reviewDecision}
+        busy={reviewMutation.isPending}
+        onClose={() => setReviewDecision(null)}
+        onSubmit={(decision, note) =>
+          reviewMutation.mutate({ decision, review_note: note || undefined })
+        }
+      />
+      <AssessmentFormModal
+        open={editOpen}
+        initialAssessment={assessment}
+        targets={NO_TARGETS}
+        onClose={() => setEditOpen(false)}
+        onSubmit={async (payload) => {
+          setActionError(null);
+          await editMutation.mutateAsync(payload as AssessmentUpdatePayload);
+        }}
+      />
+      <Button variant="secondary" size="sm" onClick={() => navigate("/assessments")}>Back to list</Button>
+    </div>
+  );
+}

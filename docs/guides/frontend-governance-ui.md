@@ -1,4 +1,4 @@
-# Phase 2 Frontend Governance UI
+# Frontend Governance UI
 
 Implemented in **Phase 2 — Milestone 5**.
 
@@ -25,4 +25,10 @@ Implemented in **Phase 2 — Milestone 5**.
 
 ## Known Limitations
 
-- Target registry URLs and simulated scope evaluations remain metadata-only until Phase 3 reconnaissance and worker orchestration are implemented.
+- Target registry URLs and simulated scope evaluations remain metadata-only; operational reconnaissance and worker orchestration are deferred to later phases.
+
+## Phase 3 Assessment and Findings Workflows
+
+Phase 3 adds the record-management pages documented in [phase-3-assessments-findings-ui.md](../frontend/phase-3-assessments-findings-ui.md): paginated assessment/finding lists, detail views, lifecycle controls, synthetic evidence metadata management, and backend-provided risk summaries. Viewers remain read-only; analysts receive permitted management actions; admins receive approval, severity override, and risk acceptance controls. Backend authorization remains authoritative.
+
+These pages do not implement reconnaissance or invoke scanners. Assessment `in_progress` remains metadata-only; evidence contains no uploads or raw request/response data. The Phase 3 verification, deferred work, and Compose limitation are recorded in [PHASE_3_COMPLETION_REPORT.md](../architecture/PHASE_3_COMPLETION_REPORT.md).

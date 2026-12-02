@@ -5,6 +5,70 @@ import type {
   ScopePolicyStatus,
   TargetStatus,
 } from "../types/governance";
+import type {
+  AssessmentStatus,
+  FindingSeverity,
+  FindingStatus,
+  RiskPriority,
+} from "../types/phase3";
+
+export function assessmentStatusTone(status: AssessmentStatus): BadgeTone {
+  switch (status) {
+    case "draft":
+      return "neutral";
+    case "pending_approval":
+      return "warning";
+    case "approved":
+    case "completed":
+      return "success";
+    case "in_progress":
+      return "info";
+    case "cancelled":
+      return "critical";
+  }
+}
+
+export function findingStatusTone(status: FindingStatus): BadgeTone {
+  switch (status) {
+    case "open":
+      return "critical";
+    case "triaged":
+      return "warning";
+    case "remediated":
+      return "success";
+    case "false_positive":
+      return "neutral";
+    case "accepted_risk":
+      return "planned";
+  }
+}
+
+export function findingSeverityTone(severity: FindingSeverity): BadgeTone {
+  switch (severity) {
+    case "critical":
+    case "high":
+      return "critical";
+    case "medium":
+      return "warning";
+    case "low":
+      return "info";
+    case "info":
+      return "neutral";
+  }
+}
+
+export function riskPriorityTone(priority: RiskPriority): BadgeTone {
+  switch (priority) {
+    case "p1":
+      return "critical";
+    case "p2":
+      return "warning";
+    case "p3":
+      return "info";
+    case "p4":
+      return "neutral";
+  }
+}
 
 export function targetStatusTone(status: TargetStatus): BadgeTone {
   switch (status) {

@@ -16,6 +16,30 @@ import type {
   TargetType,
   TargetUpdatePayload,
 } from "../types/governance";
+import type {
+  AssessmentCancelPayload,
+  AssessmentCreatePayload,
+  AssessmentDetailRead,
+  AssessmentRead,
+  AssessmentReviewPayload,
+  AssessmentSummaryRead,
+  AssessmentType,
+  AssessmentUpdatePayload,
+  AssessmentStatus,
+  EvidenceCreatePayload,
+  FindingEvidenceRead,
+  EvidenceUpdatePayload,
+  FindingCreatePayload,
+  FindingDetailRead,
+  FindingRead,
+  FindingSeverity,
+  FindingStatus,
+  FindingStatusPayload,
+  FindingUpdatePayload,
+  PaginatedAssessmentsResponse,
+  PaginatedFindingsResponse,
+  RiskSummaryRead,
+} from "../types/phase3";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") ?? "http://localhost:8000/api/v1";
@@ -87,6 +111,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       // Preserve fallback HTTP message if response is non-JSON.
     }
     throw new ApiClientError(message, response.status, code);
+  }
+
+  if (response.status === 204) {
+    return undefined as T;
   }
 
   return (await response.json()) as T;
@@ -198,4 +226,107 @@ export const apiClient = {
     limit?: number;
     offset?: number;
   } = {}) => request<PaginatedAuditLogsResponse>(`/audit-logs${buildQuery(params)}`),
+
+  // Assessments (record management only)
+  listAssessments: (params: {
+    target_id?: string;
+    status?: AssessmentStatus;
+    assessment_type?: AssessmentType;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  } = {}) => request<PaginatedAssessmentsResponse>(`/assessments${buildQuery(params)}`),
+
+  getAssessment: (assessmentId: string) =>
+    request<AssessmentDetailRead>(`/assessments/${assessmentId}`),
+
+  createAssessment: (payload: AssessmentCreatePayload) =>
+    request<AssessmentRead>("/assessments", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  updateAssessment: (assessmentId: string, payload: AssessmentUpdatePayload) =>
+    request<AssessmentRead>(`/assessments/${assessmentId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  submitAssessment: (assessmentId: string) =>
+    request<AssessmentRead>(`/assessments/${assessmentId}/submit`, { method: "POST" }),
+
+  reviewAssessment: (assessmentId: string, payload: AssessmentReviewPayload) =>
+    request<AssessmentRead>(`/assessments/${assessmentId}/review`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  startAssessment: (assessmentId: string) =>
+    request<AssessmentRead>(`/assessments/${assessmentId}/start`, { method: "POST" }),
+
+  completeAssessment: (assessmentId: string) =>
+    request<AssessmentRead>(`/assessments/${assessmentId}/complete`, { method: "POST" }),
+
+  cancelAssessment: (assessmentId: string, payload: AssessmentCancelPayload = {}) =>
+    request<AssessmentRead>(`/assessments/${assessmentId}/cancel`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getAssessmentSummary: (assessmentId: string) =>
+    request<AssessmentSummaryRead>(`/assessments/${assessmentId}/summary`),
+
+  // Synthetic findings, evidence metadata, and database-aggregated risk summary
+  listFindings: (params: {
+    assessment_id?: string;
+    target_id?: string;
+    severity?: FindingSeverity;
+    status?: FindingStatus;
+    category?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  } = {}) => request<PaginatedFindingsResponse>(`/findings${buildQuery(params)}`),
+
+  createFinding: (assessmentId: string, payload: FindingCreatePayload) =>
+    request<FindingRead>(`/assessments/${assessmentId}/findings`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getFinding: (findingId: string) =>
+    request<FindingDetailRead>(`/findings/${findingId}`),
+
+  updateFinding: (findingId: string, payload: FindingUpdatePayload) =>
+    request<FindingRead>(`/findings/${findingId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  updateFindingStatus: (findingId: string, payload: FindingStatusPayload) =>
+    request<FindingRead>(`/findings/${findingId}/status`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  createFindingEvidence: (findingId: string, payload: EvidenceCreatePayload) =>
+    request<FindingEvidenceRead>(`/findings/${findingId}/evidence`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  updateFindingEvidence: (
+    evidenceId: string,
+    payload: EvidenceUpdatePayload,
+  ) =>
+    request<FindingEvidenceRead>(`/evidence/${evidenceId}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+
+  deleteFindingEvidence: (evidenceId: string) =>
+    request<void>(`/evidence/${evidenceId}`, { method: "DELETE" }),
+
+  getRiskSummary: (params: { target_id?: string; assessment_id?: string } = {}) =>
+    request<RiskSummaryRead>(`/risk-summary${buildQuery(params)}`),
 };

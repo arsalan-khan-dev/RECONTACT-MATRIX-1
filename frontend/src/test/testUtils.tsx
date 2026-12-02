@@ -7,6 +7,8 @@ import { AuthProvider } from "../features/auth/AuthContext";
 import { setStoredToken } from "../lib/apiClient";
 import type { User, UserRole } from "../types/api";
 
+const ORIGINAL_FETCH = globalThis.fetch;
+
 export function makeMockUser(role: UserRole = "admin"): User {
   return {
     id: `user-${role}-1`,
@@ -34,7 +36,6 @@ export async function renderWithAuth(
   setStoredToken("mock-jwt-token");
   const user = makeMockUser(role);
 
-  const originalFetch = globalThis.fetch;
   const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
     if (url.endsWith("/auth/me")) {
@@ -43,7 +44,7 @@ export async function renderWithAuth(
         headers: { "Content-Type": "application/json" },
       });
     }
-    return originalFetch(input, init);
+    return ORIGINAL_FETCH(input, init);
   });
 
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
