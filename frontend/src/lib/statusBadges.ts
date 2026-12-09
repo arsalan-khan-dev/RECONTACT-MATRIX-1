@@ -11,6 +11,7 @@ import type {
   FindingStatus,
   RiskPriority,
 } from "../types/phase3";
+import type { AssessmentRunStatus, RunDispatchStatus } from "../types/runs";
 
 export function assessmentStatusTone(status: AssessmentStatus): BadgeTone {
   switch (status) {
@@ -24,6 +25,45 @@ export function assessmentStatusTone(status: AssessmentStatus): BadgeTone {
     case "in_progress":
       return "info";
     case "cancelled":
+      return "critical";
+  }
+}
+
+export function assessmentRunStatusTone(status: AssessmentRunStatus): BadgeTone {
+  switch (status) {
+    case "draft":
+    case "cancelled":
+      return "neutral";
+    case "pending_approval":
+    case "pause_requested":
+    case "paused":
+    case "cancelling":
+    case "expired":
+      return "warning";
+    case "approved":
+    case "completed":
+      return "success";
+    case "queued":
+    case "dispatching":
+    case "running":
+    case "resume_requested":
+      return "info";
+    case "failed":
+    case "rejected":
+      return "critical";
+  }
+}
+
+export function runDispatchStatusTone(status: RunDispatchStatus): BadgeTone {
+  switch (status) {
+    case "pending":
+      return "info";
+    case "retry_wait":
+    case "blocked":
+      return "warning";
+    case "delivered":
+      return "success";
+    case "failed":
       return "critical";
   }
 }

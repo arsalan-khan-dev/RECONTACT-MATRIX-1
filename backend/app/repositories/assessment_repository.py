@@ -20,6 +20,10 @@ class AssessmentRepository:
         """Fetch an assessment by primary key."""
         return self.db.get(Assessment, assessment_id)
 
+    def get_by_id_for_update(self, assessment_id: UUID) -> Assessment | None:
+        stmt = select(Assessment).where(Assessment.id == assessment_id).with_for_update()
+        return self.db.scalar(stmt)
+
     def list_assessments(
         self,
         *,

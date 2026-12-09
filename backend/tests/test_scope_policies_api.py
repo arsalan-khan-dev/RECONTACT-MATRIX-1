@@ -58,6 +58,7 @@ def test_scope_policy_versioning_admin_approval_and_revocation(
             f"/api/v1/targets/{target_id}/scope-policies",
             json={
                 "allowed_lab_identifiers": ["mock-api:8080"],
+                "allowed_hostnames": ["https://example.com"],
                 "allowed_path_prefixes": ["/api/../secret"],
                 "expires_at": future_exp,
             },
@@ -71,6 +72,7 @@ def test_scope_policy_versioning_admin_approval_and_revocation(
         f"/api/v1/targets/{target_id}/scope-policies",
         json={
             "allowed_lab_identifiers": ["mock-api:8080"],
+            "allowed_hostnames": ["Example.COM"],
             "allowed_path_prefixes": ["/api"],
             "excluded_paths": ["/api/admin"],
             "max_requests_per_sec": 3,
@@ -83,21 +85,27 @@ def test_scope_policy_versioning_admin_approval_and_revocation(
     assert v1.json()["version"] == 1
     assert v1.json()["authorization_status"] == "pending_review"
     assert v1.json()["policy_status"] == "draft"
+    assert v1.json()["allowed_hostnames"] == ["example.com"]
 
     # Analyst can update draft before review
     v1_upd = pg_client.patch(
         f"/api/v1/scope-policies/{v1_id}",
-        json={"max_requests_per_sec": 5},
+        json={"max_requests_per_sec": 5, "allowed_hostnames": ["Api.Example.COM"]},
         headers={"Authorization": f"Bearer {analyst_token}"},
     )
     assert v1_upd.status_code == 200
     assert v1_upd.json()["max_requests_per_sec"] == 5
+    assert v1_upd.json()["allowed_hostnames"] == ["api.example.com"]
 
     # Analyst cannot approve (403); Viewer cannot create/revoke (403)
     assert (
         pg_client.post(
             f"/api/v1/scope-policies/{v1_id}/review",
-            json={"decision": "approve", "activate": True},
+            json={
+                "decision": "approve",
+                "activate": True,
+                "review_note": "Approved after scope validation",
+            },
             headers={"Authorization": f"Bearer {analyst_token}"},
         ).status_code
         == 403
@@ -147,7 +155,11 @@ def test_scope_policy_versioning_admin_approval_and_revocation(
 
     v2_approved = pg_client.post(
         f"/api/v1/scope-policies/{v2_id}/review",
-        json={"decision": "approve", "activate": True},
+        json={
+            "decision": "approve",
+            "activate": True,
+            "review_note": "Approved for test activation",
+        },
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert v2_approved.status_code == 200
@@ -172,7 +184,11 @@ def test_scope_policy_versioning_admin_approval_and_revocation(
     assert (
         pg_client.post(
             f"/api/v1/scope-policies/{v2_id}/review",
-            json={"decision": "approve", "activate": True},
+            json={
+                "decision": "approve",
+                "activate": True,
+                "review_note": "Attempt stale policy review",
+            },
             headers={"Authorization": f"Bearer {admin_token}"},
         ).status_code
         == 409

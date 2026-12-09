@@ -52,7 +52,7 @@ class UserRepository:
             is_active=is_active,
         )
         self.db.add(user)
-        self.db.commit()
+        self.db.flush()
         self.db.refresh(user)
         return user
 
@@ -60,6 +60,6 @@ class UserRepository:
         """Record the timestamp of the user's most recent login."""
         user.last_login_at = datetime.now(UTC)
         self.db.add(user)
-        self.db.commit()
+        self.db.flush()
         self.db.refresh(user)
         return user

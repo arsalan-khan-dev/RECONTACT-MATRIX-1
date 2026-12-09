@@ -40,9 +40,7 @@ async def correlation_id_middleware(
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
     """Bind a validated correlation ID to contextvars, request.state, logs, and response."""
-    correlation_id = normalize_or_generate_correlation_id(
-        request.headers.get(CORRELATION_HEADER)
-    )
+    correlation_id = normalize_or_generate_correlation_id(request.headers.get(CORRELATION_HEADER))
     token = _correlation_id_var.set(correlation_id)
     request.state.correlation_id = correlation_id
     structlog.contextvars.bind_contextvars(correlation_id=correlation_id)

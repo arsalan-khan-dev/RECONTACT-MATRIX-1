@@ -50,10 +50,15 @@ class AuthorizationError(AppError):
 class ConflictError(AppError):
     """Raised on duplicate or conflicting state transitions."""
 
-    def __init__(self, message: str = "Resource conflict.") -> None:
+    def __init__(
+        self,
+        message: str = "Resource conflict.",
+        *,
+        code: str = "conflict_error",
+    ) -> None:
         super().__init__(
             message,
-            code="conflict_error",
+            code=code,
             status_code=status.HTTP_409_CONFLICT,
         )
 
@@ -66,6 +71,17 @@ class NotFoundError(AppError):
             message,
             code="not_found",
             status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+
+class ServiceUnavailableError(AppError):
+    """Raised when an optional service has no explicitly configured provider."""
+
+    def __init__(self, message: str = "The requested service is not configured.") -> None:
+        super().__init__(
+            message,
+            code="service_unavailable",
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         )
 
 

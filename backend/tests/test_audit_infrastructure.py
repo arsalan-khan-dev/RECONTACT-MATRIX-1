@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import DatabaseError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.correlation import CORRELATION_HEADER
@@ -53,10 +53,27 @@ def test_audit_repository_has_no_mutation_methods() -> None:
     assert not hasattr(AuditLogRepository, "delete")
 
 
+def test_audit_logs_cannot_be_updated_or_deleted(pg_session: Session) -> None:
+    service = AuditService(pg_session)
+    entry = service.record_event(
+        event_type="audit.append_only_probe",
+        resource_type="audit",
+        action="create",
+        outcome=AuditOutcome.SUCCESS,
+    )
+    assert entry is not None
+    pg_session.flush()
+    with pytest.raises(DatabaseError):
+        pg_session.execute(
+            AuditLog.__table__.update().where(AuditLog.id == entry.id).values(action="changed")
+        )
+        pg_session.flush()
+
+
 def test_audit_service_failure_handling_strict_vs_non_strict() -> None:
     """Non-strict mode logs and returns None on DB error; strict mode raises."""
     broken_db = MagicMock(spec=Session)
-    broken_db.commit.side_effect = SQLAlchemyError("db write error")
+    broken_db.flush.side_effect = SQLAlchemyError("db write error")
     service = AuditService(broken_db)
 
     res = service.record_event(
@@ -70,7 +87,7 @@ def test_audit_service_failure_handling_strict_vs_non_strict() -> None:
     broken_db.rollback.assert_called_once()
 
     broken_db.reset_mock()
-    broken_db.commit.side_effect = SQLAlchemyError("db write error")
+    broken_db.flush.side_effect = SQLAlchemyError("db write error")
     with pytest.raises(AuditPersistenceError):
         service.record_event(
             event_type="target.activated",
@@ -82,9 +99,7 @@ def test_audit_service_failure_handling_strict_vs_non_strict() -> None:
     broken_db.rollback.assert_called_once()
 
 
-def test_auth_and_rbac_audit_events_persisted(
-    pg_client: TestClient, pg_session: Session
-) -> None:
+def test_auth_and_rbac_audit_events_persisted(pg_client: TestClient, pg_session: Session) -> None:
     """Registration, login success/failure, token rejection, and RBAC 403 emit audit rows."""
     # 1. Register admin & analyst
     r_admin = pg_client.post(

@@ -104,9 +104,7 @@ def activate_target(
     body: TargetLifecycleNote | None = None,
 ) -> TargetRead:
     """Activate a target after verifying explicit authorization confirmation."""
-    target = service.activate_target(
-        target_id, actor=operator, note=body.note if body else None
-    )
+    target = service.activate_target(target_id, actor=operator, note=body.note if body else None)
     return TargetRead.model_validate(target)
 
 
@@ -118,9 +116,7 @@ def deactivate_target(
     body: TargetLifecycleNote | None = None,
 ) -> TargetRead:
     """Deactivate an active target."""
-    target = service.deactivate_target(
-        target_id, actor=operator, note=body.note if body else None
-    )
+    target = service.deactivate_target(target_id, actor=operator, note=body.note if body else None)
     return TargetRead.model_validate(target)
 
 
@@ -132,9 +128,7 @@ def archive_target(
     body: TargetLifecycleNote | None = None,
 ) -> TargetRead:
     """Archive a draft or inactive target."""
-    target = service.archive_target(
-        target_id, actor=operator, note=body.note if body else None
-    )
+    target = service.archive_target(target_id, actor=operator, note=body.note if body else None)
     return TargetRead.model_validate(target)
 
 

@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import (
+    AssessmentSnapshot,
     AuditLog,
     AuditOutcome,
     ScopeAuthorizationStatus,
@@ -130,7 +131,7 @@ def test_assessment_full_lifecycle_pinning_and_audit(
     assert (
         pg_client.post(
             f"/api/v1/assessments/{assess_id}/review",
-            json={"decision": "approve"},
+            json={"decision": "approve", "review_note": "Approved for record tracking"},
             headers={"Authorization": f"Bearer {analyst_token}"},
         ).status_code
         == 403
@@ -184,6 +185,11 @@ def test_assessment_full_lifecycle_pinning_and_audit(
     )
     assert completed.status_code == 200
     assert completed.json()["status"] == "completed"
+    snapshot = pg_session.scalar(
+        select(AssessmentSnapshot).where(AssessmentSnapshot.assessment_id == completed.json()["id"])
+    )
+    assert snapshot is not None
+    assert len(snapshot.source_hash) == 64
 
     # Terminal completed cannot be cancelled (409)
     assert (
@@ -281,7 +287,7 @@ def test_assessment_pinning_blocks_revoked_policy_and_supports_cancel(
     # Admin approval must fail (409) and emit assessment.approve_denied
     approve_fail = pg_client.post(
         f"/api/v1/assessments/{assess_id}/review",
-        json={"decision": "approve"},
+        json={"decision": "approve", "review_note": "Approved after scope revalidation"},
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert approve_fail.status_code == 409
@@ -306,9 +312,7 @@ def test_assessment_pinning_blocks_revoked_policy_and_supports_cancel(
     assert cancelled.json()["cancellation_reason"] == "Policy was revoked"
 
 
-def test_start_revalidation_denial_is_audited(
-    pg_client: TestClient, pg_session: Session
-) -> None:
+def test_start_revalidation_denial_is_audited(pg_client: TestClient, pg_session: Session) -> None:
     """A revoked pinned policy blocks start and records a denial audit event."""
     _, admin_token = _make_user_token(
         pg_session, email="start-denied-admin@recontact.dev", role=UserRole.ADMIN
@@ -316,9 +320,7 @@ def test_start_revalidation_denial_is_audited(
     _, analyst_token = _make_user_token(
         pg_session, email="start-denied-analyst@recontact.dev", role=UserRole.ANALYST
     )
-    target, policy = _seed_ready_target_and_policy(
-        pg_session, name="Assess-Start-Denied"
-    )
+    target, policy = _seed_ready_target_and_policy(pg_session, name="Assess-Start-Denied")
 
     created = pg_client.post(
         "/api/v1/assessments",
@@ -339,7 +341,7 @@ def test_start_revalidation_denial_is_audited(
     assert submitted.status_code == 200
     approved = pg_client.post(
         f"/api/v1/assessments/{assess_id}/review",
-        json={"decision": "approve"},
+        json={"decision": "approve", "review_note": "Approved for lifecycle testing"},
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert approved.status_code == 200

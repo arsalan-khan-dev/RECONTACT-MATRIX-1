@@ -28,6 +28,7 @@ const DRAFT_POLICY: ScopePolicyRead = {
   target_id: TARGET_DETAIL.id,
   version: 1,
   allowed_lab_identifiers: ["juice-shop:3000"],
+  allowed_hostnames: ["app.example.org"],
   allowed_path_prefixes: ["/rest"],
   excluded_paths: ["/rest/user/reset-password"],
   max_requests_per_sec: 2,
@@ -117,6 +118,32 @@ describe("TargetDetailPage, Scope Policies & Simulator", () => {
       expect(evalSpy).toHaveBeenCalled();
       expect(screen.getByTestId("simulation-result")).toHaveTextContent("SIMULATED: DENIED");
       expect(screen.getByTestId("simulation-result")).toHaveTextContent("DENY_POLICY_REVOKED");
+    });
+  });
+
+  it("submits exact allowed hostnames with a new policy draft", async () => {
+    vi.spyOn(apiClient, "getTarget").mockResolvedValue(TARGET_DETAIL);
+    vi.spyOn(apiClient, "listScopePolicies").mockResolvedValue([]);
+    const createSpy = vi.spyOn(apiClient, "createScopePolicy").mockResolvedValue(DRAFT_POLICY);
+
+    await renderWithAuth(<TargetDetailPage />, {
+      role: "analyst",
+      routePath: "/targets/:id",
+      initialEntries: [`/targets/${TARGET_DETAIL.id}`],
+    });
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /new policy draft/i }));
+    await user.type(screen.getByLabelText(/allowed hostnames/i), "app.example.org, api.example.org");
+    await user.click(screen.getByRole("button", { name: /create draft version/i }));
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledWith(
+        TARGET_DETAIL.id,
+        expect.objectContaining({
+          allowed_hostnames: ["app.example.org", "api.example.org"],
+        }),
+      );
     });
   });
 });

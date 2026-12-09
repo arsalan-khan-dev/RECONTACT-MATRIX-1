@@ -52,9 +52,7 @@ def test_finding_crud_filtering_and_terminal_assessment_guard(
     pg_client: TestClient, pg_session: Session
 ) -> None:
     """Verify finding creation, RBAC, validation, filtering, and terminal-state guard."""
-    assessment, _, analyst_token, viewer_token = _seed_assessment(
-        pg_session, name="CrudFlow"
-    )
+    assessment, _, analyst_token, viewer_token = _seed_assessment(pg_session, name="CrudFlow")
     completed_assessment, _, _, _ = _seed_assessment(
         pg_session, name="CompletedFlow", status=AssessmentStatus.COMPLETED
     )

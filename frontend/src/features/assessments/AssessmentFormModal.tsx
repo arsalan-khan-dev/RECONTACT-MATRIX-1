@@ -42,12 +42,17 @@ export function AssessmentFormModal({
   useEffect(() => {
     if (!open) return;
     setName(initialAssessment?.name ?? "");
-    setTargetId(initialAssessment?.target_id ?? targets[0]?.id ?? "");
+    setTargetId(initialAssessment?.target_id ?? "");
     setAssessmentType(initialAssessment?.assessment_type ?? "web");
     setDescription(initialAssessment?.description ?? "");
     setNotes(initialAssessment?.notes ?? "");
     setError(null);
-  }, [open, initialAssessment, targets]);
+  }, [open, initialAssessment?.id]);
+
+  useEffect(() => {
+    if (!open || initialAssessment || targetId || targets.length === 0) return;
+    setTargetId(targets[0].id);
+  }, [open, initialAssessment, targetId, targets]);
 
   if (!open) return null;
 

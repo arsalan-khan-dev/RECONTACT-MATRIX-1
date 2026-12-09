@@ -50,9 +50,7 @@ class Target(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     base_url: Mapped[str] = mapped_column(String(512), nullable=False)
     lab_reference: Mapped[str] = mapped_column(String(120), nullable=False)
     authorization_reference: Mapped[str] = mapped_column(String(255), nullable=False)
-    authorization_confirmed: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False
-    )
+    authorization_confirmed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[TargetStatus] = mapped_column(
         Enum(TargetStatus, name="target_status", values_callable=_enum_values),
         nullable=False,

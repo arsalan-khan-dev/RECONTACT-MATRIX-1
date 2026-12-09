@@ -6,11 +6,24 @@ from fastapi import APIRouter, Depends, status
 
 from app.api.deps import get_auth_service, get_current_user
 from app.models.user import User
-from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
+from app.schemas.auth import AuthConfigRead, LoginRequest, RegisterRequest, TokenResponse
 from app.schemas.user import UserRead
 from app.services.auth_service import AuthService
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
+
+
+@router.get("/config", response_model=AuthConfigRead)
+def get_auth_config(
+    auth_service: Annotated[AuthService, Depends(get_auth_service)],
+) -> AuthConfigRead:
+    return AuthConfigRead(
+        dev_registration_enabled=(
+            auth_service.settings.APP_ENV in ("development", "test")
+            and auth_service.settings.ALLOW_DEV_REGISTRATION
+        ),
+        initial_admin_required=auth_service.initial_admin_required(),
+    )
 
 
 @router.post("/login", response_model=TokenResponse)

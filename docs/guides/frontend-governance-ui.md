@@ -32,3 +32,20 @@ Implemented in **Phase 2 — Milestone 5**.
 Phase 3 adds the record-management pages documented in [phase-3-assessments-findings-ui.md](../frontend/phase-3-assessments-findings-ui.md): paginated assessment/finding lists, detail views, lifecycle controls, synthetic evidence metadata management, and backend-provided risk summaries. Viewers remain read-only; analysts receive permitted management actions; admins receive approval, severity override, and risk acceptance controls. Backend authorization remains authoritative.
 
 These pages do not implement reconnaissance or invoke scanners. Assessment `in_progress` remains metadata-only; evidence contains no uploads or raw request/response data. The Phase 3 verification, deferred work, and Compose limitation are recorded in [PHASE_3_COMPLETION_REPORT.md](../architecture/PHASE_3_COMPLETION_REPORT.md).
+
+## Phase 4 Security Intelligence Workflows (Implementation in Progress)
+
+- `/assessments/:id` includes authorization-reference records. Analysts may submit a record;
+  admins may approve, reject, or revoke it with rationale. This is a reviewable metadata record, not
+  independent legal verification or permission to send target requests.
+- `/intelligence` supports bounded JSON import of synthetic fixtures or sanitized authorized
+  finding/evidence metadata. Authorized imports require an approved authorization record for the
+  selected assessment. Raw HTTP messages, credentials, binary data, and target fetches are not
+  supported.
+- `/findings/:id` displays origin, CVSS/confidence history, and local advisory records. The
+  current provider is deterministic and local; no external AI provider is configured, and the
+  backend fails closed in production until one is explicitly configured.
+- `/reviews` is a record-only human review queue. Viewers and analysts can read; admins can
+  decide items unless they submitted the same item. Decisions do not dispatch work or change scope.
+- All API authorization remains backend-enforced; client routes provide loading, empty, error,
+  and `403` states. Full Phase 4 UI/integration verification remains pending.

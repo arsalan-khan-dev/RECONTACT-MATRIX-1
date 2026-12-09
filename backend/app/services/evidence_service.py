@@ -24,18 +24,21 @@ def compute_canonical_integrity_hash(
     evidence_type: EvidenceType,
     description: str,
     provenance: str,
+    origin: str | None = None,
+    execution_mode: str = "synthetic",
 ) -> str:
-    """Compute deterministic SHA-256 hash over canonical synthetic evidence metadata."""
-    canonical = json.dumps(
-        {
-            "evidence_reference": evidence_reference,
-            "evidence_type": evidence_type.value,
-            "description": description,
-            "provenance": provenance,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
+    """Hash canonical metadata; preserve the Phase 3 shape for synthetic records."""
+    metadata = {
+        "evidence_reference": evidence_reference,
+        "evidence_type": evidence_type.value,
+        "description": description,
+        "provenance": provenance,
+    }
+    if origin is not None:
+        metadata["origin"] = origin
+    if execution_mode != "synthetic":
+        metadata["execution_mode"] = execution_mode
+    canonical = json.dumps(metadata, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -50,9 +53,7 @@ class EvidenceService:
 
     def _ensure_parent_mutable(self, status: AssessmentStatus) -> None:
         if status in (AssessmentStatus.COMPLETED, AssessmentStatus.CANCELLED):
-            raise ConflictError(
-                f"Cannot modify evidence on a {status.value} assessment."
-            )
+            raise ConflictError(f"Cannot modify evidence on a {status.value} assessment.")
 
     def get_evidence(self, evidence_id: UUID) -> FindingEvidence:
         """Fetch an evidence record or raise NotFoundError."""
@@ -69,11 +70,13 @@ class EvidenceService:
         if finding is None:
             raise NotFoundError("Finding not found.")
         self._ensure_parent_mutable(finding.assessment.status)
+        if finding.execution_mode != "synthetic":
+            raise ConflictError(
+                "Evidence for executed or imported findings must be recorded "
+                "with its source result."
+            )
 
-        if (
-            self.evidence.get_by_finding_and_ref(finding_id, payload.evidence_reference)
-            is not None
-        ):
+        if self.evidence.get_by_finding_and_ref(finding_id, payload.evidence_reference) is not None:
             raise ConflictError(
                 "An evidence record with this reference already exists for this finding."
             )
@@ -130,6 +133,8 @@ class EvidenceService:
         """Update synthetic evidence metadata and refresh its canonical integrity hash."""
         item = self.get_evidence(evidence_id)
         self._ensure_parent_mutable(item.finding.assessment.status)
+        if item.execution_mode != "synthetic":
+            raise ConflictError("Execution evidence is immutable after result persistence.")
 
         updated_fields: list[str] = []
         for field_name in ("evidence_type", "description", "provenance"):
@@ -139,11 +144,13 @@ class EvidenceService:
                 updated_fields.append(field_name)
 
         if item.integrity_hash is not None and updated_fields:
+            hash_origin = "authorized_import" if item.origin == "authorized_import" else None
             item.integrity_hash = compute_canonical_integrity_hash(
                 evidence_reference=item.evidence_reference,
                 evidence_type=item.evidence_type,
                 description=item.description,
                 provenance=item.provenance,
+                origin=hash_origin,
             )
 
         self.evidence.save(item)
@@ -164,6 +171,8 @@ class EvidenceService:
         """Delete a synthetic evidence metadata record."""
         item = self.get_evidence(evidence_id)
         self._ensure_parent_mutable(item.finding.assessment.status)
+        if item.execution_mode != "synthetic":
+            raise ConflictError("Execution evidence is immutable after result persistence.")
 
         finding_id = str(item.finding_id)
         self.evidence.delete(item)

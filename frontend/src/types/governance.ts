@@ -20,6 +20,7 @@ export interface ScopePolicySummary {
 export interface ScopePolicyRead extends ScopePolicySummary {
   target_id: string;
   allowed_lab_identifiers: string[];
+  allowed_hostnames: string[];
   allowed_path_prefixes: string[];
   excluded_paths: string[];
   created_by: string;
@@ -74,6 +75,7 @@ export type TargetUpdatePayload = Partial<TargetCreatePayload>;
 
 export interface ScopePolicyCreatePayload {
   allowed_lab_identifiers: string[];
+  allowed_hostnames: string[];
   allowed_path_prefixes: string[];
   excluded_paths: string[];
   max_requests_per_sec: number;
@@ -86,7 +88,8 @@ export type ScopePolicyUpdatePayload = Partial<ScopePolicyCreatePayload>;
 export interface ScopePolicyReviewPayload {
   decision: "approve" | "reject";
   activate: boolean;
-  review_note?: string | null;
+  review_note: string;
+  expected_updated_at?: string;
 }
 
 export interface ScopeEvaluationPayload {

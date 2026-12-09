@@ -63,6 +63,10 @@ class ScopePolicy(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         UniqueConstraint("target_id", "version", name="uq_scope_policies_target_version"),
         CheckConstraint("version >= 1", name="version_positive"),
         CheckConstraint(
+            "jsonb_typeof(allowed_hostnames) = 'array'",
+            name="allowed_hostnames_array",
+        ),
+        CheckConstraint(
             "max_requests_per_sec >= 1 AND max_requests_per_sec <= 20",
             name="max_rps_bounds",
         ),
@@ -82,6 +86,9 @@ class ScopePolicy(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     allowed_lab_identifiers: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
+    allowed_hostnames: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb")
+    )
     allowed_path_prefixes: Mapped[list[str]] = mapped_column(
         JSONB, nullable=False, default=lambda: ["/"]
     )
@@ -126,9 +133,7 @@ class ScopePolicy(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
-    reviewed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     revoked_by: Mapped[UUID | None] = mapped_column(
@@ -136,9 +141,7 @@ class ScopePolicy(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
-    revoked_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     target: Mapped["Target"] = relationship("Target", back_populates="scope_policies")

@@ -1,4 +1,4 @@
-"""Pydantic v2 schemas for synthetic FindingEvidence metadata."""
+"""Pydantic v2 schemas for metadata-only FindingEvidence records."""
 
 import re
 from datetime import datetime
@@ -97,7 +97,7 @@ class EvidenceUpdate(BaseModel):
 
 
 class EvidenceRead(BaseModel):
-    """Output representation of synthetic evidence metadata."""
+    """Output representation of evidence metadata with explicit origin."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -107,6 +107,8 @@ class EvidenceRead(BaseModel):
     evidence_type: EvidenceType
     description: str
     provenance: str
+    origin: str = "synthetic_fixture"
+    execution_mode: str = "synthetic"
     integrity_hash: str | None
     created_by: UUID
     created_at: datetime

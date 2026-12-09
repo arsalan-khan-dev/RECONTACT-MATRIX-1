@@ -2,6 +2,8 @@
 
 from collections.abc import Generator
 from functools import lru_cache
+from pathlib import Path
+from uuid import uuid4
 
 from redis import Redis
 from redis.exceptions import RedisError
@@ -10,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
+from app.core.exceptions import AppError, AuditPersistenceError
 
 
 @lru_cache
@@ -39,6 +42,17 @@ def get_db() -> Generator[Session, None, None]:
     session = get_session_factory()()
     try:
         yield session
+    except AuditPersistenceError:
+        session.rollback()
+        raise
+    except AppError:
+        session.rollback()
+        raise
+    except Exception:
+        session.rollback()
+        raise
+    else:
+        session.commit()
     finally:
         session.close()
 
@@ -53,15 +67,29 @@ def check_database_health() -> bool:
         return False
 
 
-def check_redis_health() -> bool:
+def check_redis_health(settings_override=None) -> bool:
     """Ping Redis to verify broker/cache connectivity."""
-    settings = get_settings()
+    settings = settings_override or get_settings()
     client: Redis | None = None
     try:
         client = Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2)
         return bool(client.ping())
-    except RedisError:
+    except (RedisError, ValueError):
         return False
     finally:
         if client is not None:
             client.close()
+
+
+def check_report_storage_health(settings_override=None) -> bool:
+    """Verify the configured report artifact root is writable."""
+    settings = settings_override or get_settings()
+    try:
+        root = Path(settings.REPORT_STORAGE_DIR).resolve()
+        root.mkdir(parents=True, exist_ok=True)
+        probe = root / f".healthcheck-{uuid4().hex}"
+        probe.write_bytes(b"health")
+        probe.unlink()
+        return True
+    except (OSError, ValueError):
+        return False

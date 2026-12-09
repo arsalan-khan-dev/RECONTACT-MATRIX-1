@@ -18,6 +18,11 @@ class TargetRepository:
         """Fetch a target by primary key."""
         return self.db.get(Target, target_id)
 
+    def get_by_id_for_update(self, target_id: UUID) -> Target | None:
+        """Fetch a target with a PostgreSQL row lock."""
+        stmt = select(Target).where(Target.id == target_id).with_for_update()
+        return self.db.scalar(stmt)
+
     def get_by_name_ci(self, name: str) -> Target | None:
         """Fetch a target by case-insensitive name match."""
         stmt = select(Target).where(func.lower(Target.name) == name.strip().lower())
@@ -40,9 +45,7 @@ class TargetRepository:
             filters.append(Target.target_type == target_type)
         if search:
             term = f"%{search.strip()}%"
-            filters.append(
-                or_(Target.name.ilike(term), Target.lab_reference.ilike(term))
-            )
+            filters.append(or_(Target.name.ilike(term), Target.lab_reference.ilike(term)))
 
         total_stmt = select(func.count()).select_from(Target).where(*filters)
         total = int(self.db.scalar(total_stmt) or 0)

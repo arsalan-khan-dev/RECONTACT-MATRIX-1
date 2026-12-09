@@ -1,6 +1,6 @@
 import { PanelLeftClose, PanelLeftOpen, Shield } from "lucide-react";
-import { NavLink } from "react-router-dom";
-import { NAVIGATION_ITEMS, type NavItem } from "./navigation";
+import { NavLink, useLocation } from "react-router-dom";
+import { getNavigationItemForPath, NAVIGATION_ITEMS, type NavItem } from "./navigation";
 
 interface SidebarProps {
   collapsed: boolean;
@@ -23,6 +23,9 @@ export function Sidebar({
   onToggleCollapse,
   onCloseMobile,
 }: SidebarProps) {
+  const location = useLocation();
+  const currentNav = getNavigationItemForPath(location.pathname);
+
   return (
     <>
       {mobileOpen && (
@@ -76,11 +79,16 @@ export function Sidebar({
                 )}
                 {items.map((item) => {
                   const Icon = item.icon;
+                  const isAncestorOfCurrent =
+                    currentNav.path !== item.path &&
+                    currentNav.path.startsWith(`${item.path}/`);
+                  const isExactCurrentRoute =
+                    currentNav.path === item.path && location.pathname === item.path;
                   return (
                     <NavLink
                       key={item.path}
                       to={item.path}
-                      end={item.path === "/"}
+                      end={item.path === "/" || isAncestorOfCurrent || isExactCurrentRoute}
                       onClick={onCloseMobile}
                       title={collapsed ? item.label : undefined}
                       className={({ isActive }) =>
@@ -110,7 +118,7 @@ export function Sidebar({
 
         {!collapsed && (
           <div className="border-t border-border px-3.5 py-2.5 font-mono text-[11px] text-text-muted">
-            Phase 1 Foundation
+            Operator workspace
           </div>
         )}
       </aside>

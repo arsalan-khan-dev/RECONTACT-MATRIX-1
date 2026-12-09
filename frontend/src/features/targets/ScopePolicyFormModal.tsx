@@ -21,6 +21,16 @@ const policySchema = z.object({
   allowed_lab_identifiers: z
     .string()
     .refine((v) => splitList(v).length >= 1, "Provide at least one lab identifier (host or host:port)."),
+  allowed_hostnames: z
+    .string()
+    .refine(
+      (value) => splitList(value).every((hostname) =>
+        hostname.split(".").every((label) =>
+          /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label),
+        ),
+      ),
+      "Use exact hostnames only (no scheme, port, path, or whitespace).",
+    ),
   allowed_path_prefixes: z
     .string()
     .refine(
@@ -82,6 +92,7 @@ export function ScopePolicyFormModal({
     if (initialPolicy) {
       form.reset({
         allowed_lab_identifiers: initialPolicy.allowed_lab_identifiers.join(", "),
+        allowed_hostnames: initialPolicy.allowed_hostnames.join(", "),
         allowed_path_prefixes: initialPolicy.allowed_path_prefixes.join(", "),
         excluded_paths: initialPolicy.excluded_paths.join(", "),
         max_requests_per_sec: initialPolicy.max_requests_per_sec,
@@ -91,6 +102,7 @@ export function ScopePolicyFormModal({
     } else {
       form.reset({
         allowed_lab_identifiers: defaultLabHost,
+        allowed_hostnames: "",
         allowed_path_prefixes: "/",
         excluded_paths: "",
         max_requests_per_sec: 2,
@@ -107,6 +119,7 @@ export function ScopePolicyFormModal({
     try {
       await onSubmit({
         allowed_lab_identifiers: splitList(values.allowed_lab_identifiers),
+        allowed_hostnames: splitList(values.allowed_hostnames),
         allowed_path_prefixes: splitList(values.allowed_path_prefixes),
         excluded_paths: splitList(values.excluded_paths),
         max_requests_per_sec: values.max_requests_per_sec,
@@ -163,6 +176,20 @@ export function ScopePolicyFormModal({
               mono
               hasError={Boolean(form.formState.errors.allowed_lab_identifiers)}
               {...form.register("allowed_lab_identifiers")}
+            />
+          </FormField>
+
+          <FormField
+            id="policy-hostnames"
+            label="Allowed Hostnames (exact hostname, comma-separated)"
+            hint="Used for authorized HTTPS configuration checks; do not include a scheme, port, or path."
+            error={form.formState.errors.allowed_hostnames?.message}
+          >
+            <Input
+              id="policy-hostnames"
+              mono
+              hasError={Boolean(form.formState.errors.allowed_hostnames)}
+              {...form.register("allowed_hostnames")}
             />
           </FormField>
 

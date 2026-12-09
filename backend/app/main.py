@@ -24,6 +24,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         docs_url="/docs" if settings.APP_ENV != "production" else None,
         redoc_url="/redoc" if settings.APP_ENV != "production" else None,
     )
+    app.state.settings = settings
 
     app.add_middleware(
         CORSMiddleware,

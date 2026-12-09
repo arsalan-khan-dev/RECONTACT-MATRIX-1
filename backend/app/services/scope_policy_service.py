@@ -5,7 +5,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import ConflictError, NotFoundError
+from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.models.audit_log import AuditOutcome
 from app.models.scope_policy import (
     ScopeAuthorizationStatus,
@@ -48,9 +48,7 @@ class ScopePolicyService:
             raise NotFoundError("Target not found.")
         return self.policies.list_for_target(target_id, limit=limit, offset=offset)
 
-    def create_draft(
-        self, target_id: UUID, payload: ScopePolicyCreate, actor: User
-    ) -> ScopePolicy:
+    def create_draft(self, target_id: UUID, payload: ScopePolicyCreate, actor: User) -> ScopePolicy:
         """Create a new pending_review/draft ScopePolicy version for a target."""
         target = self.targets.get_by_id(target_id)
         if target is None:
@@ -63,6 +61,7 @@ class ScopePolicyService:
             target_id=target_id,
             version=next_version,
             allowed_lab_identifiers=payload.allowed_lab_identifiers,
+            allowed_hostnames=payload.allowed_hostnames,
             allowed_path_prefixes=payload.allowed_path_prefixes,
             excluded_paths=payload.excluded_paths,
             max_requests_per_sec=payload.max_requests_per_sec,
@@ -81,6 +80,7 @@ class ScopePolicyService:
                 "target_id": str(target_id),
                 "version": policy.version,
                 "allowed_lab_identifiers": policy.allowed_lab_identifiers,
+                "allowed_hostname_count": len(policy.allowed_hostnames),
                 "max_requests_per_sec": policy.max_requests_per_sec,
             },
             strict=True,
@@ -88,9 +88,7 @@ class ScopePolicyService:
         self.db.refresh(policy)
         return policy
 
-    def update_draft(
-        self, policy_id: UUID, payload: ScopePolicyUpdate, actor: User
-    ) -> ScopePolicy:
+    def update_draft(self, policy_id: UUID, payload: ScopePolicyUpdate, actor: User) -> ScopePolicy:
         """Update a policy only while it remains in draft + pending_review state."""
         policy = self.get_policy(policy_id)
         if (
@@ -104,6 +102,7 @@ class ScopePolicyService:
         updated_fields: list[str] = []
         for field_name in (
             "allowed_lab_identifiers",
+            "allowed_hostnames",
             "allowed_path_prefixes",
             "excluded_paths",
             "max_requests_per_sec",
@@ -137,7 +136,45 @@ class ScopePolicyService:
         self, policy_id: UUID, payload: ScopePolicyReviewRequest, admin: User
     ) -> ScopePolicy:
         """Admin-only review to approve (and optionally activate) or reject a draft."""
-        policy = self.get_policy(policy_id)
+        policy = self.policies.get_by_id_for_update(policy_id)
+        if policy is None:
+            raise NotFoundError("Scope policy not found.")
+        if payload.expected_updated_at is not None:
+            expected = payload.expected_updated_at.astimezone(UTC)
+            actual = policy.updated_at.astimezone(UTC)
+            if expected != actual:
+                self.audit.record_event(
+                    event_type="scope_policy.review_stale",
+                    resource_type="scope_policy",
+                    resource_id=str(policy.id),
+                    action="review",
+                    outcome=AuditOutcome.DENIED,
+                    actor=admin,
+                    metadata={
+                        "target_id": str(policy.target_id),
+                        "version": policy.version,
+                        "expected_updated_at": expected.isoformat(),
+                        "actual_updated_at": actual.isoformat(),
+                    },
+                    strict=True,
+                )
+                raise ConflictError("Scope policy changed since it was loaded.")
+        if policy.created_by == admin.id:
+            self.audit.record_event(
+                event_type="scope_policy.review_self_approval_denied",
+                resource_type="scope_policy",
+                resource_id=str(policy.id),
+                action="review",
+                outcome=AuditOutcome.DENIED,
+                actor=admin,
+                metadata={
+                    "target_id": str(policy.target_id),
+                    "version": policy.version,
+                    "maker_id": str(policy.created_by),
+                },
+                strict=True,
+            )
+            raise AuthorizationError("Policy creators cannot review their own policies.")
         if (
             policy.authorization_status != ScopeAuthorizationStatus.PENDING_REVIEW
             or policy.policy_status != ScopePolicyStatus.DRAFT

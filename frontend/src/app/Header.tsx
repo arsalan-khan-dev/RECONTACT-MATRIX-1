@@ -3,7 +3,7 @@ import { useLocation } from "react-router-dom";
 import { Badge } from "../components/ui/Badge";
 import { Button } from "../components/ui/Button";
 import { useAuth } from "../features/auth/AuthContext";
-import { NAVIGATION_ITEMS } from "./navigation";
+import { getNavigationItemForPath } from "./navigation";
 
 interface HeaderProps {
   onOpenMobileMenu: () => void;
@@ -13,12 +13,7 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
   const { user, logout } = useAuth();
   const location = useLocation();
 
-  const currentNav =
-    NAVIGATION_ITEMS.find(
-      (item) =>
-        item.path === location.pathname ||
-        (item.path !== "/" && location.pathname.startsWith(`${item.path}/`)),
-    ) ?? NAVIGATION_ITEMS[0];
+  const currentNav = getNavigationItemForPath(location.pathname);
 
   return (
     <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface px-4 lg:px-6">

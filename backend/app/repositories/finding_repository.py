@@ -6,7 +6,13 @@ from uuid import UUID
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models.finding import Finding, FindingSeverity, FindingStatus, RiskPriority
+from app.models.finding import (
+    Finding,
+    FindingOrigin,
+    FindingSeverity,
+    FindingStatus,
+    RiskPriority,
+)
 from app.models.finding_evidence import FindingEvidence
 
 
@@ -19,6 +25,21 @@ class FindingRepository:
     def get_by_id(self, finding_id: UUID) -> Finding | None:
         """Fetch a finding by primary key."""
         return self.db.get(Finding, finding_id)
+
+    def list_profile_fixtures(
+        self, assessment_id: UUID, profile_id: str, fixture_ids: list[str]
+    ) -> list[Finding]:
+        """Return persisted findings matching selected profile fixture identifiers."""
+        stmt = (
+            select(Finding)
+            .where(
+                Finding.assessment_id == assessment_id,
+                Finding.source_profile_id == profile_id,
+                Finding.source_fixture_id.in_(fixture_ids),
+            )
+            .order_by(Finding.source_fixture_id.asc())
+        )
+        return list(self.db.scalars(stmt).all())
 
     def list_findings(
         self,
@@ -46,9 +67,7 @@ class FindingRepository:
             filters.append(Finding.category.ilike(f"%{category.strip()}%"))
         if search:
             term = f"%{search.strip()}%"
-            filters.append(
-                or_(Finding.title.ilike(term), Finding.affected_component.ilike(term))
-            )
+            filters.append(or_(Finding.title.ilike(term), Finding.affected_component.ilike(term)))
 
         total_stmt = select(func.count()).select_from(Finding).where(*filters)
         total = int(self.db.scalar(total_stmt) or 0)
@@ -77,6 +96,10 @@ class FindingRepository:
         description: str,
         remediation_guidance: str,
         created_by: UUID,
+        origin: FindingOrigin = FindingOrigin.SYNTHETIC_FIXTURE,
+        source_profile_id: str | None = None,
+        source_fixture_id: str | None = None,
+        source_fixture_version: str | None = None,
     ) -> Finding:
         """Insert a new open synthetic Finding."""
         finding = Finding(
@@ -88,6 +111,10 @@ class FindingRepository:
             status=FindingStatus.OPEN,
             risk_priority=risk_priority,
             risk_score=risk_score,
+            origin=origin,
+            source_profile_id=source_profile_id,
+            source_fixture_id=source_fixture_id,
+            source_fixture_version=source_fixture_version,
             affected_component=affected_component,
             description=description,
             remediation_guidance=remediation_guidance,

@@ -8,6 +8,7 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>;
   registerDev: (email: string, fullName: string, password: string) => Promise<void>;
   logout: () => void;
+  authConfig: { devRegistrationEnabled: boolean; initialAdminRequired: boolean } | null;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -15,6 +16,22 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(() => Boolean(getStoredToken()));
+  const [authConfig, setAuthConfig] = useState<{
+    devRegistrationEnabled: boolean;
+    initialAdminRequired: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    apiClient
+      .getAuthConfig()
+      .then((config) =>
+        setAuthConfig({
+          devRegistrationEnabled: config.dev_registration_enabled,
+          initialAdminRequired: config.initial_admin_required,
+        }),
+      )
+      .catch(() => setAuthConfig(null));
+  }, []);
 
   useEffect(() => {
     const token = getStoredToken();
@@ -64,7 +81,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, isLoading, login, registerDev, logout }}>
+    <AuthContext.Provider value={{ user, isLoading, login, registerDev, logout, authConfig }}>
       {children}
     </AuthContext.Provider>
   );

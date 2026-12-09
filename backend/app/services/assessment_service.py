@@ -5,7 +5,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import AppError, ConflictError, NotFoundError
+from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.models.assessment import Assessment, AssessmentStatus, AssessmentType
 from app.models.audit_log import AuditOutcome
 from app.models.scope_policy import (
@@ -29,6 +29,7 @@ from app.schemas.assessment import (
 )
 from app.schemas.scope_policy import ScopePolicySummary
 from app.services.audit_service import AuditService
+from app.services.phase5_snapshot_service import SnapshotService
 
 
 class AssessmentService:
@@ -101,12 +102,15 @@ class AssessmentService:
                         "updated_by",
                         "created_at",
                         "updated_at",
+                        "submitted_by",
+                        "submitted_at",
+                        "reviewed_by",
+                        "reviewed_at",
+                        "review_note",
                     )
                 },
                 "target_name": assessment.target.name,
-                "pinned_scope_policy": ScopePolicySummary.model_validate(
-                    assessment.scope_policy
-                ),
+                "pinned_scope_policy": ScopePolicySummary.model_validate(assessment.scope_policy),
             }
         )
         return detail
@@ -224,6 +228,8 @@ class AssessmentService:
             raise
 
         assessment.status = AssessmentStatus.PENDING_APPROVAL
+        assessment.submitted_by = actor.id
+        assessment.submitted_at = datetime.now(UTC)
         assessment.updated_by = actor.id
         self.assessments.save(assessment)
         self.audit.record_event(
@@ -247,21 +253,56 @@ class AssessmentService:
         self, assessment_id: UUID, payload: AssessmentReviewRequest, admin: User
     ) -> Assessment:
         """Admin-only review: approve or reject/return pending_approval assessment to draft."""
-        assessment = self.get_assessment(assessment_id)
+        assessment = self.assessments.get_by_id_for_update(assessment_id)
+        if assessment is None:
+            raise NotFoundError("Assessment not found.")
+        if payload.expected_updated_at is not None:
+            expected = payload.expected_updated_at.astimezone(UTC)
+            actual = assessment.updated_at.astimezone(UTC)
+            if expected != actual:
+                self.audit.record_event(
+                    event_type="assessment.review_stale",
+                    resource_type="assessment",
+                    resource_id=str(assessment.id),
+                    action="review",
+                    outcome=AuditOutcome.DENIED,
+                    actor=admin,
+                    metadata={
+                        "assessment_id": str(assessment.id),
+                        "expected_updated_at": expected.isoformat(),
+                        "actual_updated_at": actual.isoformat(),
+                    },
+                    strict=True,
+                )
+                raise ConflictError("Assessment changed since it was loaded.")
+        if assessment.created_by == admin.id or assessment.submitted_by == admin.id:
+            self.audit.record_event(
+                event_type="assessment.review_self_approval_denied",
+                resource_type="assessment",
+                resource_id=str(assessment.id),
+                action="review",
+                outcome=AuditOutcome.DENIED,
+                actor=admin,
+                metadata={
+                    "assessment_id": str(assessment.id),
+                    "maker_id": str(assessment.created_by),
+                    "submitted_by": str(assessment.submitted_by)
+                    if assessment.submitted_by
+                    else None,
+                },
+                strict=True,
+            )
+            raise AuthorizationError("Assessment creators and submitters cannot review it.")
         if assessment.status != AssessmentStatus.PENDING_APPROVAL:
             raise ConflictError("Only assessments pending approval can be reviewed.")
 
         if payload.decision == "reject":
-            if not payload.review_note or len(payload.review_note) < 3:
-                raise AppError(
-                    "A review_note (at least 3 characters) is required when rejecting "
-                    "an assessment.",
-                    code="review_note_required",
-                    status_code=422,
-                )
             assessment.status = AssessmentStatus.DRAFT
             assessment.approved_by = None
             assessment.approved_at = None
+            assessment.reviewed_by = admin.id
+            assessment.reviewed_at = datetime.now(UTC)
+            assessment.review_note = payload.review_note
             assessment.updated_by = admin.id
             self.assessments.save(assessment)
             self.audit.record_event(
@@ -271,7 +312,7 @@ class AssessmentService:
                 action="reject",
                 outcome=AuditOutcome.SUCCESS,
                 actor=admin,
-                metadata={"review_note": payload.review_note},
+                metadata={"review_note_length": len(payload.review_note)},
                 strict=True,
             )
             self.db.refresh(assessment)
@@ -299,6 +340,9 @@ class AssessmentService:
         assessment.status = AssessmentStatus.APPROVED
         assessment.approved_by = admin.id
         assessment.approved_at = now
+        assessment.reviewed_by = admin.id
+        assessment.reviewed_at = now
+        assessment.review_note = payload.review_note
         assessment.updated_by = admin.id
         self.assessments.save(assessment)
         self.audit.record_event(
@@ -311,7 +355,7 @@ class AssessmentService:
             metadata={
                 "pinned_scope_policy_id": str(assessment.scope_policy_id),
                 "pinned_scope_version": assessment.scope_policy.version,
-                "review_note": payload.review_note,
+                "review_note_length": len(payload.review_note),
             },
             strict=True,
         )
@@ -369,6 +413,7 @@ class AssessmentService:
         assessment.completed_at = datetime.now(UTC)
         assessment.updated_by = actor.id
         self.assessments.save(assessment)
+        SnapshotService(self.db, self.audit).create_completed_snapshot(assessment, actor)
         self.audit.record_event(
             event_type="assessment.completed",
             resource_type="assessment",

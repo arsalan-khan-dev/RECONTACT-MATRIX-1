@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.sanitization import sanitize_string
 from app.models.assessment import AssessmentStatus, AssessmentType
 from app.schemas.scope_policy import ScopePolicySummary
 
@@ -36,6 +37,7 @@ class AssessmentUpdate(BaseModel):
     description: str | None = Field(default=None, max_length=2000)
     assessment_type: AssessmentType | None = None
     notes: str | None = Field(default=None, max_length=4000)
+    expected_updated_at: datetime | None = None
 
     @field_validator("name")
     @classmethod
@@ -53,13 +55,17 @@ class AssessmentReviewRequest(BaseModel):
     """Admin-only review decision for a pending_approval assessment."""
 
     decision: Literal["approve", "reject"]
-    review_note: str | None = Field(default=None, max_length=1000)
+    review_note: str = Field(min_length=10, max_length=1000)
+    expected_updated_at: datetime | None = None
 
     @field_validator("review_note")
     @classmethod
-    def strip_note(cls, value: str | None) -> str | None:
-        """Trim optional review note."""
-        return value.strip() if value is not None else None
+    def strip_note(cls, value: str) -> str:
+        """Trim and sanitize review rationale."""
+        cleaned = sanitize_string(value.strip(), max_length=1000)
+        if len(cleaned) < 10:
+            raise ValueError("review_note must contain at least 10 characters.")
+        return cleaned
 
 
 class AssessmentCancelRequest(BaseModel):
@@ -97,6 +103,11 @@ class AssessmentRead(BaseModel):
     updated_by: UUID | None
     created_at: datetime
     updated_at: datetime
+    submitted_by: UUID | None = None
+    submitted_at: datetime | None = None
+    reviewed_by: UUID | None = None
+    reviewed_at: datetime | None = None
+    review_note: str | None = None
 
 
 class AssessmentDetailRead(AssessmentRead):

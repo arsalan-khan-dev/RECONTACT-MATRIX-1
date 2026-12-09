@@ -1,4 +1,4 @@
-"""Synthetic Finding ORM model for Phase 3 risk and remediation tracking."""
+"""Finding ORM model with synthetic and authorized-import provenance."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -6,7 +6,16 @@ from enum import StrEnum
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, Enum, ForeignKey, Numeric, String, Text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    Enum,
+    ForeignKey,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -48,6 +57,13 @@ class RiskPriority(StrEnum):
     P4 = "p4"
 
 
+class FindingOrigin(StrEnum):
+    """Provenance class for a finding record."""
+
+    SYNTHETIC_FIXTURE = "synthetic_fixture"
+    AUTHORIZED_IMPORT = "authorized_import"
+
+
 def _enum_values(enum_cls: type[StrEnum]) -> list[str]:
     return [member.value for member in enum_cls]
 
@@ -60,6 +76,24 @@ class Finding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         CheckConstraint(
             "risk_score IS NULL OR (risk_score >= 0.0 AND risk_score <= 10.0)",
             name="risk_score_bounds",
+        ),
+        CheckConstraint(
+            "(source_profile_id IS NULL AND source_fixture_id IS NULL "
+            "AND source_fixture_version IS NULL) OR "
+            "(source_profile_id IS NOT NULL AND source_fixture_id IS NOT NULL "
+            "AND source_fixture_version IS NOT NULL)",
+            name="fixture_provenance_complete",
+        ),
+        UniqueConstraint(
+            "assessment_id",
+            "source_profile_id",
+            "source_fixture_id",
+            name="uq_findings_assessment_profile_fixture",
+        ),
+        CheckConstraint(
+            "execution_mode IN ('synthetic', 'controlled_local', 'authorized_architecture', "
+            "'authorized_config')",
+            name="finding_execution_mode_allowed",
         ),
     )
 
@@ -94,6 +128,19 @@ class Finding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         default=RiskPriority.P3,
     )
     risk_score: Mapped[Decimal | None] = mapped_column(Numeric(3, 1), nullable=True)
+    origin: Mapped[FindingOrigin] = mapped_column(
+        Enum(FindingOrigin, name="finding_origin", values_callable=_enum_values),
+        nullable=False,
+        default=FindingOrigin.SYNTHETIC_FIXTURE,
+        server_default=FindingOrigin.SYNTHETIC_FIXTURE.value,
+        index=True,
+    )
+    execution_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="synthetic", server_default="synthetic"
+    )
+    source_profile_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    source_fixture_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    source_fixture_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
     affected_component: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     remediation_guidance: Mapped[str] = mapped_column(Text, nullable=False)
@@ -104,9 +151,7 @@ class Finding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ForeignKey("users.id", ondelete="SET NULL"),
         nullable=True,
     )
-    reviewed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="RESTRICT"),
@@ -119,9 +164,7 @@ class Finding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=True,
     )
 
-    assessment: Mapped["Assessment"] = relationship(
-        "Assessment", back_populates="findings"
-    )
+    assessment: Mapped["Assessment"] = relationship("Assessment", back_populates="findings")
     target: Mapped["Target"] = relationship("Target", foreign_keys=[target_id])
     evidence_items: Mapped[list["FindingEvidence"]] = relationship(
         "FindingEvidence",

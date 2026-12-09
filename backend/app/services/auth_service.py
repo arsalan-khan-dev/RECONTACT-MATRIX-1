@@ -1,7 +1,9 @@
 """Authentication and user onboarding business logic with audit integration."""
 
+from datetime import UTC, datetime
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -14,9 +16,15 @@ from app.core.security import (
     verify_password,
 )
 from app.models.audit_log import AuditOutcome
+from app.models.bootstrap_state import BootstrapState
 from app.models.user import User, UserRole
 from app.repositories.user_repository import UserRepository
-from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
+from app.schemas.auth import (
+    InitialAdminBootstrapRequest,
+    LoginRequest,
+    RegisterRequest,
+    TokenResponse,
+)
 from app.schemas.user import UserRead
 from app.services.audit_service import AuditService
 
@@ -32,12 +40,23 @@ class AuthService:
         settings: Settings,
         audit_service: AuditService | None = None,
     ) -> None:
+        self.db = db
         self.users = UserRepository(db)
         self.settings = settings
         self.audit = audit_service or AuditService(db)
 
     def register_dev_user(self, payload: RegisterRequest) -> User:
         """Register a user only when dev registration is explicitly enabled."""
+        if self.settings.APP_ENV == "production":
+            self.audit.record_event(
+                event_type="auth.register.denied",
+                resource_type="auth",
+                action="register",
+                outcome=AuditOutcome.DENIED,
+                actor_email=payload.email,
+                metadata={"reason": "production_environment"},
+            )
+            raise AuthorizationError("User self-registration is disabled in production.")
         if not self.settings.ALLOW_DEV_REGISTRATION:
             self.audit.record_event(
                 event_type="auth.register.denied",
@@ -61,15 +80,11 @@ class AuthService:
             )
             raise ConflictError("An account with this email already exists.")
 
-        # First account in a fresh dev database becomes admin; subsequent accounts are analysts.
-        assigned_role = (
-            UserRole.ADMIN if self.users.count_users() == 0 else UserRole.ANALYST
-        )
         user = self.users.create(
             email=payload.email,
             full_name=payload.full_name,
             hashed_password=hash_password(payload.password),
-            role=assigned_role,
+            role=UserRole.ANALYST,
         )
         self.audit.record_event(
             event_type="auth.register.succeeded",
@@ -79,8 +94,60 @@ class AuthService:
             outcome=AuditOutcome.SUCCESS,
             actor=user,
             metadata={"assigned_role": user.role.value},
+            strict=True,
         )
         logger.info("user_registered", user_id=str(user.id), role=user.role.value)
+        return user
+
+    def initial_admin_required(self) -> bool:
+        state = self.db.get(BootstrapState, 1)
+        if state is not None and state.initial_admin_id is not None:
+            return False
+        stmt = select(User).where(User.role == UserRole.ADMIN, User.is_active.is_(True))
+        return self.db.scalar(stmt.limit(1)) is None
+
+    def bootstrap_initial_admin(
+        self,
+        payload: InitialAdminBootstrapRequest,
+    ) -> User:
+        state = self.db.scalar(
+            select(BootstrapState).where(BootstrapState.id == 1).with_for_update()
+        )
+        if state is None:
+            state = BootstrapState(id=1)
+            self.db.add(state)
+            self.db.flush()
+        if state.initial_admin_id is not None:
+            raise ConflictError("Initial administrator bootstrap has already completed.")
+        existing_admin = self.db.scalar(
+            select(User).where(User.role == UserRole.ADMIN, User.is_active.is_(True)).limit(1)
+        )
+        if existing_admin is not None:
+            raise ConflictError("An active administrator already exists.")
+        if self.users.get_by_email(payload.email) is not None:
+            raise ConflictError("An account with this email already exists.")
+
+        user = self.users.create(
+            email=payload.email,
+            full_name=payload.full_name,
+            hashed_password=hash_password(payload.password),
+            role=UserRole.ADMIN,
+        )
+        state.initial_admin_id = user.id
+        state.bootstrapped_at = datetime.now(UTC)
+        self.db.add(state)
+        self.db.flush()
+        self.audit.record_event(
+            event_type="auth.bootstrap.succeeded",
+            resource_type="user",
+            resource_id=str(user.id),
+            action="bootstrap",
+            outcome=AuditOutcome.SUCCESS,
+            actor=user,
+            metadata={"method": "cli"},
+            strict=True,
+        )
+        self.db.flush()
         return user
 
     def login(self, payload: LoginRequest) -> TokenResponse:
@@ -125,6 +192,7 @@ class AuthService:
             outcome=AuditOutcome.SUCCESS,
             actor=user,
             metadata={"role": user.role.value},
+            strict=True,
         )
         logger.info("login_succeeded", user_id=str(user.id), role=user.role.value)
         return TokenResponse(

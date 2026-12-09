@@ -28,6 +28,11 @@ export interface AssessmentRead {
   updated_by: string | null;
   created_at: string;
   updated_at: string;
+  submitted_by?: string | null;
+  submitted_at?: string | null;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  review_note?: string | null;
 }
 
 export interface AssessmentDetailRead extends AssessmentRead {
@@ -68,7 +73,8 @@ export interface AssessmentUpdatePayload {
 
 export interface AssessmentReviewPayload {
   decision: "approve" | "reject";
-  review_note?: string | null;
+  review_note: string;
+  expected_updated_at?: string;
 }
 
 export interface AssessmentCancelPayload {
@@ -115,6 +121,14 @@ export interface FindingRead {
   updated_by: string | null;
   created_at: string;
   updated_at: string;
+  cvss_vector?: string | null;
+  confidence?: "tentative" | "firm" | "confirmed" | null;
+  confidence_basis?: string | null;
+  origin?: "synthetic_fixture" | "authorized_import";
+  execution_mode: "synthetic" | "controlled_local" | "authorized_architecture";
+  source_profile_id?: string | null;
+  source_fixture_id?: string | null;
+  source_fixture_version?: string | null;
 }
 
 export interface FindingEvidenceRead {
@@ -123,7 +137,9 @@ export interface FindingEvidenceRead {
   evidence_reference: string;
   evidence_type: EvidenceType;
   description: string;
-  provenance: EvidenceProvenance;
+  provenance: string;
+  origin?: "synthetic_fixture" | "authorized_import";
+  execution_mode: "synthetic" | "controlled_local" | "authorized_architecture";
   integrity_hash: string | null;
   created_by: string;
   created_at: string;

@@ -10,6 +10,7 @@ import type {
   AssessmentSummaryRead,
   PaginatedAssessmentsResponse,
 } from "../types/phase3";
+import type { SyntheticProfileCatalogRead } from "../types/syntheticProfiles";
 import { renderWithAuth } from "./testUtils";
 
 const TARGET: TargetRead = {
@@ -52,6 +53,8 @@ const ASSESSMENT: AssessmentRead = {
 const DETAIL: AssessmentDetailRead = {
   ...ASSESSMENT,
   status: "pending_approval",
+  created_by: "user-analyst-1",
+  submitted_by: "user-analyst-1",
   target_name: TARGET.name,
   pinned_scope_policy: {
     id: "policy-1",
@@ -84,6 +87,43 @@ const SUMMARY: AssessmentSummaryRead = {
   by_status: { open: 2 },
 };
 
+const PROFILE_CATALOG: SyntheticProfileCatalogRead = {
+  catalog_version: "1.0",
+  profiles: [
+    {
+      profile_id: "web-app-basics",
+      name: "Web application basics",
+      description: "Synthetic fixture records for UI testing.",
+      version: "1.0",
+      compatible_assessment_types: ["web", "hybrid"],
+      execution_mode: "fixture_only",
+      fixtures: [
+        {
+          fixture_id: "web-access-review",
+          title: "Role-specific access review needed",
+          category: "Authorization",
+          severity: "high",
+          risk_priority: "p1",
+          risk_score: 8,
+          affected_component: "synthetic-document-area",
+          description: "Illustrative fixture only.",
+          remediation_guidance: "Review the example policy.",
+          origin: "synthetic_fixture",
+        },
+      ],
+    },
+  ],
+};
+const AUTHORIZED_CONFIG_ADAPTER = {
+  adapter_id: "authorized.https-config.v1",
+  execution_mode: "authorized_config",
+  display_name: "Authorized HTTPS Configuration",
+  enabled: true,
+  network_boundary: "Exact approved hostname only",
+  capabilities: ["https_configuration"],
+  limitations: [],
+};
+
 describe("Assessment pages", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -107,7 +147,7 @@ describe("Assessment pages", () => {
     });
 
     expect(await screen.findByText("Synthetic assessment")).toBeInTheDocument();
-    expect(screen.getByText(/do not start automated scanning/i)).toBeInTheDocument();
+    expect(screen.getByText(/no external target execution is enabled/i)).toBeInTheDocument();
     const user = userEvent.setup();
     await user.selectOptions(screen.getByLabelText("Filter assessments by status"), "draft");
     await waitFor(() => expect(listSpy).toHaveBeenLastCalledWith(expect.objectContaining({ status: "draft" })));
@@ -139,8 +179,15 @@ describe("Assessment pages", () => {
     expect(screen.getByText(/Synthetic Lab/)).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Approve" }));
+    await user.type(
+      within(screen.getByRole("dialog")).getByLabelText(/Review rationale/),
+      "Approved after scope review.",
+    );
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Approve" }));
-    await waitFor(() => expect(reviewSpy).toHaveBeenCalledWith("assessment-1", { decision: "approve" }));
+    await waitFor(() => expect(reviewSpy).toHaveBeenCalledWith(
+      "assessment-1",
+      expect.objectContaining({ decision: "approve", review_note: "Approved after scope review." }),
+    ));
   });
 
   it("allows rejecting with a review note and hides review controls from analysts and viewers", async () => {
@@ -154,14 +201,18 @@ describe("Assessment pages", () => {
       initialEntries: ["/assessments/assessment-1"],
     });
     await user.click(await screen.findByRole("button", { name: "Reject" }));
-    const note = screen.getByLabelText(/review note/i);
+    const note = screen.getByLabelText(/review rationale/i);
     await user.type(note, "Needs a clearer scope");
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Reject" }));
     await waitFor(() =>
-      expect(reviewSpy).toHaveBeenCalledWith("assessment-1", {
-        decision: "reject",
-        review_note: "Needs a clearer scope",
-      }),
+      expect(reviewSpy).toHaveBeenCalledWith(
+        "assessment-1",
+        expect.objectContaining({
+          decision: "reject",
+          review_note: "Needs a clearer scope",
+          expected_updated_at: "2026-12-01T10:00:00Z",
+        }),
+      ),
     );
     adminView.unmount();
 
@@ -251,5 +302,198 @@ describe("Assessment pages", () => {
     });
     await user.click(await screen.findByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(cancelSpy).toHaveBeenCalledWith("assessment-1"));
+  });
+
+  it("creates an allowlisted synthetic run from an approved assessment", async () => {
+    vi.spyOn(apiClient, "getAssessment").mockResolvedValue({
+      ...DETAIL,
+      status: "approved",
+    });
+    vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue(SUMMARY);
+    vi.spyOn(apiClient, "listAssessmentAuthorizations").mockResolvedValue([]);
+    vi.spyOn(apiClient, "listSyntheticProfiles").mockResolvedValue(PROFILE_CATALOG);
+    vi.spyOn(apiClient, "listAssessmentAdapters").mockResolvedValue([]);
+    const createRunSpy = vi.spyOn(apiClient, "createAssessmentRun").mockResolvedValue({
+      id: "run-1",
+      assessment_id: "assessment-1",
+      run_number: 1,
+      status: "draft",
+      revision: 1,
+      created_by: "user-analyst-1",
+      submitted_by: "user-analyst-1",
+      approved_by: null,
+      approved_at: null,
+      scope_policy_id: "policy-1",
+      scope_policy_version: 3,
+      authorization_id: null,
+      execution_mode: "synthetic",
+      adapter_id: "synthetic.fixture.v1",
+      local_fixture_id: null,
+      profile_id: "synthetic_only",
+      profile_version: "1",
+      synthetic_fixture_id: "default-synthetic-fixture",
+      plan_hash: "a".repeat(64),
+      correlation_id: "correlation-1",
+      idempotency_key: "idempotency-1",
+      current_attempt: 0,
+      requested_at: "2026-12-01T10:00:00Z",
+      queued_at: null,
+      started_at: null,
+      paused_at: null,
+      cancelling_at: null,
+      cancelled_at: null,
+      completed_at: null,
+      deadline_at: null,
+      cancel_reason: null,
+      failure_code: null,
+      created_at: "2026-12-01T10:00:00Z",
+      updated_at: "2026-12-01T10:00:00Z",
+      assessment_name: "Synthetic assessment",
+      target_id: TARGET.id,
+    });
+
+    await renderWithAuth(<AssessmentDetailPage />, {
+      role: "analyst",
+      routePath: "/assessments/:id",
+      initialEntries: ["/assessments/assessment-1"],
+    });
+
+    await userEvent.setup().click(
+      await screen.findByRole("button", { name: "Create synthetic run" }),
+    );
+    await waitFor(() =>
+      expect(createRunSpy).toHaveBeenCalledWith("assessment-1", {
+        execution_mode: "synthetic",
+        profile_id: "synthetic_only",
+        profile_version: "1",
+      }),
+    );
+  });
+
+    it("offers authorized HTTPS configuration only when enabled and creates its exact mode plan", async () => {
+      vi.spyOn(apiClient, "getAssessment").mockResolvedValue({ ...DETAIL, status: "approved" });
+      vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue(SUMMARY);
+      vi.spyOn(apiClient, "listAssessmentAuthorizations").mockResolvedValue([]);
+      vi.spyOn(apiClient, "listSyntheticProfiles").mockResolvedValue(PROFILE_CATALOG);
+      vi.spyOn(apiClient, "listAssessmentAdapters").mockResolvedValue([AUTHORIZED_CONFIG_ADAPTER]);
+      const createRunSpy = vi.spyOn(apiClient, "createAssessmentRun").mockResolvedValue({
+        id: "run-authorized-config",
+        assessment_id: "assessment-1",
+        assessment_name: "Authorized config assessment",
+        target_id: TARGET.id,
+        run_number: 1,
+        status: "draft",
+        revision: 1,
+        created_by: "user-analyst-1",
+        submitted_by: "user-analyst-1",
+        approved_by: null,
+        approved_at: null,
+        scope_policy_id: "policy-1",
+        scope_policy_version: 3,
+        authorization_id: "authorization-1",
+        execution_mode: "authorized_config",
+        adapter_id: "authorized.https-config.v1",
+        local_fixture_id: null,
+        profile_id: "",
+        profile_version: "",
+        synthetic_fixture_id: "",
+        plan_hash: "b".repeat(64),
+        correlation_id: "correlation-1",
+        idempotency_key: "idempotency-1",
+        current_attempt: 0,
+        requested_at: "2026-12-01T10:00:00Z",
+        queued_at: null,
+        started_at: null,
+        paused_at: null,
+        cancelling_at: null,
+        cancelled_at: null,
+        completed_at: null,
+        deadline_at: null,
+        cancel_reason: null,
+        failure_code: null,
+        created_at: "2026-12-01T10:00:00Z",
+        updated_at: "2026-12-01T10:00:00Z",
+        target_hostname: "app.example.org",
+      });
+
+      await renderWithAuth(<AssessmentDetailPage />, {
+        role: "analyst",
+        routePath: "/assessments/:id",
+        initialEntries: ["/assessments/assessment-1"],
+      });
+
+      const user = userEvent.setup();
+      await user.selectOptions(
+        await screen.findByRole("combobox", { name: "Assessment execution mode" }),
+        "authorized_config",
+      );
+      expect(screen.getByText(/one read-only HTTPS GET to the exact approved hostname/i)).toBeInTheDocument();
+      expect(screen.getByText(/ownership must be independently verified/i)).toBeInTheDocument();
+      expect(screen.getByText(/internal-only network with no external egress/i)).toBeInTheDocument();
+      expect(screen.getByText(/separately reviewed egress path/i)).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Create authorized HTTPS configuration run" }));
+
+      await waitFor(() => {
+        expect(createRunSpy).toHaveBeenCalledWith("assessment-1", {
+          execution_mode: "authorized_config",
+        });
+      });
+    });
+
+    it("keeps authorized HTTPS configuration unavailable when the server catalog disables it", async () => {
+      vi.spyOn(apiClient, "getAssessment").mockResolvedValue({ ...DETAIL, status: "approved" });
+      vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue(SUMMARY);
+      vi.spyOn(apiClient, "listAssessmentAuthorizations").mockResolvedValue([]);
+      vi.spyOn(apiClient, "listSyntheticProfiles").mockResolvedValue(PROFILE_CATALOG);
+      vi.spyOn(apiClient, "listAssessmentAdapters").mockResolvedValue([
+        { ...AUTHORIZED_CONFIG_ADAPTER, enabled: false },
+      ]);
+
+      await renderWithAuth(<AssessmentDetailPage />, {
+        role: "analyst",
+        routePath: "/assessments/:id",
+        initialEntries: ["/assessments/assessment-1"],
+      });
+
+      expect(
+        await screen.findByRole("option", {
+          name: "Authorized HTTPS Configuration (not enabled by server)",
+        }),
+      ).toBeDisabled();
+    });
+
+  it("applies a data-only profile and links the findings into review", async () => {
+    vi.spyOn(apiClient, "getAssessment").mockResolvedValue(DRAFT_DETAIL);
+    vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue(SUMMARY);
+    vi.spyOn(apiClient, "listAssessmentAuthorizations").mockResolvedValue([]);
+    vi.spyOn(apiClient, "listSyntheticProfiles").mockResolvedValue(PROFILE_CATALOG);
+    const applySpy = vi.spyOn(apiClient, "applySyntheticProfile").mockResolvedValue({
+      assessment_id: "assessment-1",
+      profile_id: "web-app-basics",
+      profile_version: "1.0",
+      fixture_count: 1,
+      created_count: 1,
+      findings: [],
+    });
+
+    await renderWithAuth(<AssessmentDetailPage />, {
+      role: "analyst",
+      routePath: "/assessments/:id",
+      initialEntries: ["/assessments/assessment-1"],
+    });
+    const user = userEvent.setup();
+    expect(await screen.findByText("Role-specific access review needed")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add synthetic fixtures" }));
+
+    await waitFor(() =>
+      expect(applySpy).toHaveBeenCalledWith("assessment-1", {
+        profile_id: "web-app-basics",
+      }),
+    );
+    expect(await screen.findByText("Added 1 synthetic finding fixtures.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Review findings" })).toHaveAttribute(
+      "href",
+      "/findings?assessment_id=assessment-1",
+    );
   });
 });

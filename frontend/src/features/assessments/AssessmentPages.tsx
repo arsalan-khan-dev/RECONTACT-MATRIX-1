@@ -15,6 +15,8 @@ import { ApiClientError, apiClient } from "../../lib/apiClient";
 import { assessmentStatusTone } from "../../lib/statusBadges";
 import { useAuth } from "../auth/AuthContext";
 import { AssessmentFormModal } from "./AssessmentFormModal";
+import { AuthorizationRecordsPanel } from "./AuthorizationRecordsPanel";
+import { SyntheticProfilesPanel } from "./SyntheticProfilesPanel";
 import type { TargetRead } from "../../types/governance";
 import type {
   AssessmentCreatePayload,
@@ -44,8 +46,8 @@ function LifecycleNotice() {
     <div className="flex items-start gap-2.5 rounded-lg border border-border bg-surface px-4 py-3 text-xs text-text-secondary">
       <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
       <span>
-        Assessments are governance and record-management workflows only. Lifecycle actions do not
-        start automated scanning, crawling, probing, or target network requests.
+        Synthetic runs use data-only fixtures. Controlled-local runs make at most two read-only
+        requests to the built-in internal fixture; no external target execution is enabled.
       </span>
     </div>
   );
@@ -78,19 +80,17 @@ function ReviewDialog({
         <h2 id="assessment-review-title" className="text-sm font-semibold text-text-primary">
           {decision === "approve" ? "Approve assessment" : "Return assessment to draft"}
         </h2>
-        {decision === "reject" && (
-          <FormField id="assessment-review-note" label="Review note (required)">
-            <textarea
-              id="assessment-review-note"
-              minLength={3}
-              maxLength={1000}
-              required
-              value={note}
-              onChange={(event) => setNote(event.target.value)}
-              className="min-h-24 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text-primary"
-            />
-          </FormField>
-        )}
+        <FormField id="assessment-review-note" label="Review rationale (minimum 10 characters)">
+          <textarea
+            id="assessment-review-note"
+            minLength={10}
+            maxLength={1000}
+            required
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
+            className="min-h-24 w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+          />
+        </FormField>
         {decision === "approve" && (
           <p className="text-xs text-text-secondary">
             Approval records the administrative decision; it does not initiate any automated
@@ -105,7 +105,7 @@ function ReviewDialog({
             type="button"
             size="sm"
             loading={busy}
-            disabled={decision === "reject" && note.trim().length < 3}
+            disabled={note.trim().length < 10}
             onClick={() => onSubmit(decision, note.trim())}
           >
             {decision === "approve" ? "Approve" : "Reject"}
@@ -350,6 +350,9 @@ export function AssessmentDetailPage() {
   const canWrite = user?.role === "admin" || user?.role === "analyst";
   const isAdmin = user?.role === "admin";
   const [reviewDecision, setReviewDecision] = useState<"approve" | "reject" | null>(null);
+  const [executionMode, setExecutionMode] = useState<
+    "synthetic" | "controlled_local" | "authorized_architecture" | "authorized_config"
+  >("synthetic");
   const [editOpen, setEditOpen] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
 
@@ -358,6 +361,17 @@ export function AssessmentDetailPage() {
     queryFn: () => apiClient.getAssessment(id),
     enabled: Boolean(id),
   });
+  const adapterCatalogQuery = useQuery({
+    queryKey: ["assessment-adapters"],
+    queryFn: () => apiClient.listAssessmentAdapters(),
+    enabled: canWrite && ["approved", "in_progress"].includes(detailQuery.data?.status ?? ""),
+  });
+  const authorizedConfigAdapter = adapterCatalogQuery.data?.find(
+    (adapter) =>
+      adapter.adapter_id === "authorized.https-config.v1" &&
+      adapter.execution_mode === "authorized_config",
+  );
+  const authorizedConfigEnabled = authorizedConfigAdapter?.enabled === true;
   const summaryQuery = useQuery({
     queryKey: ["assessment-summary", id],
     queryFn: () => apiClient.getAssessmentSummary(id),
@@ -380,9 +394,32 @@ export function AssessmentDetailPage() {
     onSuccess: refresh,
     onError: setActionError,
   });
+  const createRunMutation = useMutation({
+    mutationFn: () =>
+      apiClient.createAssessmentRun(
+        id,
+        executionMode === "controlled_local"
+          ? {
+              execution_mode: executionMode,
+              local_fixture_id: "controlled_web_api_v1",
+            }
+          : executionMode === "authorized_config"
+            ? { execution_mode: "authorized_config" }
+          : { execution_mode: executionMode, profile_id: "synthetic_only", profile_version: "1" },
+      ),
+    onSuccess: async (run) => {
+      await refresh();
+      navigate(`/runs/${run.id}`);
+    },
+    onError: setActionError,
+  });
   const reviewMutation = useMutation({
     mutationFn: ({ decision, review_note }: { decision: "approve" | "reject"; review_note?: string }) =>
-      apiClient.reviewAssessment(id, { decision, review_note }),
+      apiClient.reviewAssessment(id, {
+        decision,
+        review_note: review_note ?? "",
+        expected_updated_at: assessment?.updated_at,
+      }),
     onSuccess: async () => {
       setReviewDecision(null);
       await refresh();
@@ -423,7 +460,11 @@ export function AssessmentDetailPage() {
     )
   ) : null;
   const canSubmit = canWrite && assessment.status === "draft";
-  const canReview = isAdmin && assessment.status === "pending_approval";
+  const canReview =
+    isAdmin &&
+    assessment.status === "pending_approval" &&
+    assessment.created_by !== user?.id &&
+    assessment.submitted_by !== user?.id;
   const canStart = canWrite && assessment.status === "approved";
   const canComplete = canWrite && assessment.status === "in_progress";
   const canCancel = canWrite && !["completed", "cancelled"].includes(assessment.status);
@@ -464,12 +505,65 @@ export function AssessmentDetailPage() {
               <p><span className="text-text-muted">Cancellation reason:</span> {assessment.cancellation_reason}</p>
             )}
           </div>
-          {(canSubmit || canReview || canStart || canComplete || canCancel) && (
+          {(canSubmit || canReview || canStart || canComplete || canCancel ||
+            (canWrite && ["approved", "in_progress"].includes(assessment.status))) && (
             <div className="flex flex-wrap gap-2 border-t border-border pt-3">
               {canSubmit && (
                 <Button size="sm" loading={lifecycleMutation.isPending} onClick={() => lifecycleMutation.mutate("submit")}>
                   Submit for approval
                 </Button>
+              )}
+              {canWrite && ["approved", "in_progress"].includes(assessment.status) && (
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="space-y-1 text-xs text-text-secondary">
+                    Execution mode
+                    <Select
+                      aria-label="Assessment execution mode"
+                      value={executionMode}
+                      onChange={(event) => setExecutionMode(event.target.value as typeof executionMode)}
+                    >
+                      <option value="synthetic">Synthetic</option>
+                      <option value="controlled_local">Controlled Local Fixture</option>
+                      <option value="authorized_architecture">Authorized Architecture (not executable)</option>
+                      <option value="authorized_config" disabled={!authorizedConfigEnabled}>
+                        {authorizedConfigEnabled
+                          ? "Authorized HTTPS Configuration"
+                          : adapterCatalogQuery.isLoading
+                            ? "Authorized HTTPS Configuration (checking server catalog)"
+                            : adapterCatalogQuery.isError
+                              ? "Authorized HTTPS Configuration (catalog unavailable)"
+                              : "Authorized HTTPS Configuration (not enabled by server)"}
+                      </option>
+                    </Select>
+                  </label>
+                  <Button
+                    size="sm"
+                    loading={createRunMutation.isPending}
+                    disabled={executionMode === "authorized_config" && !authorizedConfigEnabled}
+                    onClick={() => createRunMutation.mutate()}
+                  >
+                    {executionMode === "synthetic"
+                      ? "Create synthetic run"
+                      : executionMode === "authorized_config"
+                        ? "Create authorized HTTPS configuration run"
+                        : "Create run plan"}
+                  </Button>
+                  <p className="basis-full text-xs text-text-muted">
+                    {executionMode === "controlled_local"
+                      ? "Requires an approved authorization evidence reference and scope for controlled-fixture:8081 (/web and /api). The fixed adapter does not contact the target record."
+                      : executionMode === "authorized_config"
+                        ? authorizedConfigEnabled
+                          ? "Pre-run warning: this mode sends one read-only HTTPS GET to the exact approved hostname, follows no redirects, performs no crawl, uses no authentication, and makes no state changes. The hostname must be covered by both the approved authorization and active scope policy, and ownership must be independently verified before running. The default Compose worker is on an internal-only network with no external egress; external execution requires a separately reviewed egress path."
+                          : adapterCatalogQuery.isLoading
+                            ? "Checking the server catalog; this mode stays unavailable until authorized.https-config.v1 is explicitly enabled."
+                            : adapterCatalogQuery.isError
+                              ? "Unavailable: the server catalog could not be verified, so authorized.https-config.v1 remains disabled."
+                              : "Unavailable: the server adapter catalog does not explicitly enable authorized.https-config.v1."
+                      : executionMode === "authorized_architecture"
+                        ? "Governance-only plan. External target execution is disabled and dispatch will be rejected."
+                        : "Data-only synthetic execution; no target network requests."}
+                  </p>
+                </div>
               )}
               {canReview && (
                 <>
@@ -502,6 +596,8 @@ export function AssessmentDetailPage() {
           <p><span className="text-text-muted">Maximum requests/sec (policy metadata):</span> {assessment.pinned_scope_policy.max_requests_per_sec}</p>
         </CardContent>
       </Card>
+      <AuthorizationRecordsPanel assessmentId={assessment.id} />
+      <SyntheticProfilesPanel assessment={assessment} />
       <Card>
         <CardHeader><CardTitle>Stored Synthetic Records</CardTitle></CardHeader>
         <CardContent>
@@ -522,6 +618,9 @@ export function AssessmentDetailPage() {
           ) : null}
           <Link to={`/findings?assessment_id=${assessment.id}`} className="mt-4 inline-flex items-center gap-2 text-xs text-brand hover:underline">
             <ClipboardCheck className="h-3.5 w-3.5" aria-hidden="true" /> View synthetic findings
+          </Link>
+          <Link to={`/runs?assessment_id=${encodeURIComponent(assessment.id)}`} className="ml-4 inline-flex items-center gap-2 text-xs text-brand hover:underline">
+            View assessment runs
           </Link>
         </CardContent>
       </Card>

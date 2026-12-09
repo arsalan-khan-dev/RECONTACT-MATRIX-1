@@ -110,13 +110,8 @@ class TargetService:
         if target.status == TargetStatus.ARCHIVED:
             raise ConflictError("Archived targets cannot be modified.")
 
-        if (
-            payload.authorization_confirmed is False
-            and target.status == TargetStatus.ACTIVE
-        ):
-            raise ConflictError(
-                "Deactivate target before revoking authorization confirmation."
-            )
+        if payload.authorization_confirmed is False and target.status == TargetStatus.ACTIVE:
+            raise ConflictError("Deactivate target before revoking authorization confirmation.")
 
         if payload.name is not None and payload.name.lower() != target.name.lower():
             existing = self.targets.get_by_name_ci(payload.name)
@@ -153,9 +148,7 @@ class TargetService:
         self.db.refresh(target)
         return target
 
-    def activate_target(
-        self, target_id: UUID, actor: User, note: str | None = None
-    ) -> Target:
+    def activate_target(self, target_id: UUID, actor: User, note: str | None = None) -> Target:
         """Activate a draft or inactive target after verifying authorization confirmation."""
         target = self.get_target(target_id)
         if target.status == TargetStatus.ARCHIVED:
@@ -194,9 +187,7 @@ class TargetService:
         self.db.refresh(target)
         return target
 
-    def deactivate_target(
-        self, target_id: UUID, actor: User, note: str | None = None
-    ) -> Target:
+    def deactivate_target(self, target_id: UUID, actor: User, note: str | None = None) -> Target:
         """Deactivate an active target."""
         target = self.get_target(target_id)
         if target.status != TargetStatus.ACTIVE:
@@ -218,9 +209,7 @@ class TargetService:
         self.db.refresh(target)
         return target
 
-    def archive_target(
-        self, target_id: UUID, actor: User, note: str | None = None
-    ) -> Target:
+    def archive_target(self, target_id: UUID, actor: User, note: str | None = None) -> Target:
         """Archive a draft or inactive target."""
         target = self.get_target(target_id)
         if target.status == TargetStatus.ACTIVE:

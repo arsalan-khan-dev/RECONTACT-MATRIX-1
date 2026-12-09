@@ -50,10 +50,11 @@ export function FindingFormModal({
   const [remediation, setRemediation] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const initialAssessmentId = assessments[0]?.id ?? "";
 
   useEffect(() => {
     if (!open) return;
-    setAssessmentId(assessments[0]?.id ?? "");
+    setAssessmentId(initialAssessmentId);
     setTitle(finding?.title ?? "");
     setCategory(finding?.category ?? "");
     setSeverity(finding?.severity ?? "medium");
@@ -63,7 +64,7 @@ export function FindingFormModal({
     setDescription(finding?.description ?? "");
     setRemediation(finding?.remediation_guidance ?? "");
     setError(null);
-  }, [open, finding, assessments]);
+  }, [open, finding, initialAssessmentId]);
 
   if (!open) return null;
 
@@ -257,7 +258,9 @@ export function EvidenceFormModal({
     setReference(evidence?.evidence_reference ?? "");
     setType(evidence?.evidence_type ?? "synthetic_observation");
     setDescription(evidence?.description ?? "");
-    setProvenance(evidence?.provenance ?? "manual_simulation");
+    setProvenance(
+      PROVENANCE.find((value) => value === evidence?.provenance) ?? "manual_simulation",
+    );
     setIntegrityHash(true);
     setError(null);
   }, [open, evidence]);
@@ -307,7 +310,7 @@ export function EvidenceFormModal({
         <form className="space-y-3" onSubmit={submit}>
           {!evidence && (
             <FormField id="evidence-reference" label="Evidence reference (2–64 safe characters)">
-              <Input id="evidence-reference" required minLength={2} maxLength={64} pattern="[A-Za-z0-9_.-]{2,64}" value={reference} onChange={(event) => setReference(event.target.value)} />
+              <Input id="evidence-reference" required minLength={2} maxLength={64} pattern={"[A-Za-z0-9_.\\-]{2,64}"} value={reference} onChange={(event) => setReference(event.target.value)} />
             </FormField>
           )}
           <FormField id="evidence-type" label="Evidence type">

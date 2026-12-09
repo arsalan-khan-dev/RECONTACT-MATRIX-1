@@ -25,6 +25,7 @@ export interface HealthResponse {
   checks: {
     database: "ok" | "unavailable";
     redis: "ok" | "unavailable";
+    report_storage?: "ok" | "unavailable";
   };
 }
 
@@ -34,4 +35,9 @@ export interface ApiErrorPayload {
     message: string;
     details?: unknown;
   };
+}
+
+export interface AuthConfigRead {
+  dev_registration_enabled: boolean;
+  initial_admin_required: boolean;
 }

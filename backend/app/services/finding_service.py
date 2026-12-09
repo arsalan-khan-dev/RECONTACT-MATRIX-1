@@ -47,9 +47,7 @@ class FindingService:
 
     def _ensure_assessment_mutable(self, status: AssessmentStatus) -> None:
         if status in (AssessmentStatus.COMPLETED, AssessmentStatus.CANCELLED):
-            raise ConflictError(
-                f"Cannot create or modify findings on a {status.value} assessment."
-            )
+            raise ConflictError(f"Cannot create or modify findings on a {status.value} assessment.")
 
     def get_finding(self, finding_id: UUID) -> Finding:
         """Fetch a finding or raise NotFoundError."""
@@ -93,9 +91,7 @@ class FindingService:
             offset=offset,
         )
 
-    def create_finding(
-        self, assessment_id: UUID, payload: FindingCreate, actor: User
-    ) -> Finding:
+    def create_finding(self, assessment_id: UUID, payload: FindingCreate, actor: User) -> Finding:
         """Create a synthetic finding on a non-terminal assessment."""
         assessment = self.assessments.get_by_id(assessment_id)
         if assessment is None:
@@ -132,16 +128,12 @@ class FindingService:
         self.db.refresh(finding)
         return finding
 
-    def update_finding(
-        self, finding_id: UUID, payload: FindingUpdate, actor: User
-    ) -> Finding:
+    def update_finding(self, finding_id: UUID, payload: FindingUpdate, actor: User) -> Finding:
         """Update finding metadata (severity overrides are restricted to admin)."""
         finding = self.get_finding(finding_id)
         self._ensure_assessment_mutable(finding.assessment.status)
 
-        severity_changed = (
-            payload.severity is not None and payload.severity != finding.severity
-        )
+        severity_changed = payload.severity is not None and payload.severity != finding.severity
         if severity_changed and actor.role != UserRole.ADMIN:
             self.audit.record_event(
                 event_type="finding.severity_change_denied",
@@ -157,6 +149,18 @@ class FindingService:
                 strict=True,
             )
             raise AuthorizationError("Only administrators can override finding severity.")
+        if severity_changed and finding.created_by == actor.id:
+            self.audit.record_event(
+                event_type="finding.severity_change_self_approval_denied",
+                resource_type="finding",
+                resource_id=str(finding.id),
+                action="update_severity",
+                outcome=AuditOutcome.DENIED,
+                actor=actor,
+                metadata={"finding_created_by": str(finding.created_by)},
+                strict=True,
+            )
+            raise AuthorizationError("Finding creators cannot approve their own severity changes.")
 
         previous_severity = finding.severity.value
         updates = payload.model_dump(exclude_unset=True)
@@ -197,9 +201,7 @@ class FindingService:
         self.db.refresh(finding)
         return finding
 
-    def update_status(
-        self, finding_id: UUID, payload: FindingStatusUpdate, actor: User
-    ) -> Finding:
+    def update_status(self, finding_id: UUID, payload: FindingStatusUpdate, actor: User) -> Finding:
         """Transition finding status with admin-only risk acceptance enforcement."""
         finding = self.get_finding(finding_id)
         target_status = payload.status
@@ -215,6 +217,18 @@ class FindingService:
                 strict=True,
             )
             raise AuthorizationError("Only administrators can accept finding risk.")
+        if target_status == FindingStatus.ACCEPTED_RISK and finding.created_by == actor.id:
+            self.audit.record_event(
+                event_type="finding.risk_accept_self_approval_denied",
+                resource_type="finding",
+                resource_id=str(finding.id),
+                action="accept_risk",
+                outcome=AuditOutcome.DENIED,
+                actor=actor,
+                metadata={"finding_created_by": str(finding.created_by)},
+                strict=True,
+            )
+            raise AuthorizationError("Finding creators cannot accept their own risk.")
 
         if actor.role == UserRole.VIEWER:
             self.audit.record_event(
@@ -233,17 +247,13 @@ class FindingService:
             self._ensure_assessment_mutable(finding.assessment.status)
         except ConflictError:
             if target_status == FindingStatus.ACCEPTED_RISK:
-                self._audit_risk_acceptance_denied(
-                    finding, actor, reason="assessment_terminal"
-                )
+                self._audit_risk_acceptance_denied(finding, actor, reason="assessment_terminal")
             raise
 
         allowed_next = _ALLOWED_STATUS_TRANSITIONS.get(finding.status, set())
         if target_status not in allowed_next:
             if target_status == FindingStatus.ACCEPTED_RISK:
-                self._audit_risk_acceptance_denied(
-                    finding, actor, reason="invalid_transition"
-                )
+                self._audit_risk_acceptance_denied(finding, actor, reason="invalid_transition")
             raise ConflictError(
                 f"Invalid finding status transition: "
                 f"{finding.status.value} -> {target_status.value}."
@@ -251,9 +261,7 @@ class FindingService:
 
         if target_status == FindingStatus.ACCEPTED_RISK:
             if not payload.risk_rationale or len(payload.risk_rationale) < 10:
-                self._audit_risk_acceptance_denied(
-                    finding, actor, reason="rationale_required"
-                )
+                self._audit_risk_acceptance_denied(finding, actor, reason="rationale_required")
                 raise AppError(
                     "A meaningful risk_rationale (at least 10 characters) is required "
                     "for risk acceptance.",
@@ -301,9 +309,7 @@ class FindingService:
         self.db.refresh(finding)
         return finding
 
-    def _audit_risk_acceptance_denied(
-        self, finding: Finding, actor: User, *, reason: str
-    ) -> None:
+    def _audit_risk_acceptance_denied(self, finding: Finding, actor: User, *, reason: str) -> None:
         """Persist a sanitized, strict audit record for a denied acceptance attempt."""
         self.audit.record_event(
             event_type="finding.risk_accept_denied",
@@ -327,9 +333,7 @@ class FindingService:
             by_severity,
             by_status,
             by_priority,
-        ) = self.findings.get_risk_summary(
-            target_id=target_id, assessment_id=assessment_id
-        )
+        ) = self.findings.get_risk_summary(target_id=target_id, assessment_id=assessment_id)
         return RiskSummaryRead(
             target_id=target_id,
             assessment_id=assessment_id,

@@ -24,9 +24,7 @@ def _make_user_token(db: Session, *, email: str, role: UserRole) -> tuple[User, 
     return user, token
 
 
-def test_target_crud_uniqueness_and_lifecycle(
-    pg_client: TestClient, pg_session: Session
-) -> None:
+def test_target_crud_uniqueness_and_lifecycle(pg_client: TestClient, pg_session: Session) -> None:
     """Target creation, validation, CI uniqueness, updates, and lifecycle transitions work."""
     _, analyst_token = _make_user_token(
         pg_session, email="t-analyst@recontact.dev", role=UserRole.ANALYST

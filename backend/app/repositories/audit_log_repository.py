@@ -29,7 +29,7 @@ class AuditLogRepository:
         correlation_id: str,
         metadata_payload: dict[str, Any],
     ) -> AuditLog:
-        """Insert a single immutable audit event and commit it."""
+        """Insert a single immutable audit event without committing."""
         entry = AuditLog(
             actor_id=actor_id,
             actor_email=actor_email,
@@ -42,7 +42,7 @@ class AuditLogRepository:
             metadata_payload=metadata_payload,
         )
         self.db.add(entry)
-        self.db.commit()
+        self.db.flush()
         self.db.refresh(entry)
         return entry
 

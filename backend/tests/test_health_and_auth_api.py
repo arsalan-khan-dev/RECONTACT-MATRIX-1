@@ -4,6 +4,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_auth_service
+from app.api.v1 import health as health_api
+from app.core.config import get_settings
 from app.db.session import get_db
 from app.main import create_app
 from app.services.auth_service import AuthService
@@ -20,8 +22,48 @@ def test_health_endpoint_reports_live_dependencies(pg_client: TestClient) -> Non
     assert body["checks"]["redis"] in ("ok", "unavailable")
 
 
-def test_register_login_me_and_rbac_flow(pg_client: TestClient) -> None:
-    """First dev user gets admin role, second gets analyst; RBAC restricts /users to admin."""
+def test_liveness_and_readiness_are_separate(monkeypatch) -> None:
+    settings = make_test_settings(
+        QUEUE_REQUIRE_REDIS=True,
+        REPORT_STORAGE_DIR="storage/p0-health-test",
+    )
+    app = create_app(settings_override=settings)
+    app.dependency_overrides[get_settings] = lambda: settings
+
+    monkeypatch.setattr(health_api, "check_database_health", lambda: True)
+    monkeypatch.setattr(health_api, "check_redis_health", lambda _settings: False)
+    monkeypatch.setattr(health_api, "check_report_storage_health", lambda _settings: True)
+
+    with TestClient(app) as client:
+        live = client.get("/api/v1/health/live")
+        assert live.status_code == 200
+        assert live.json()["status"] == "live"
+
+        ready = client.get("/api/v1/health/ready")
+        assert ready.status_code == 503
+        assert ready.json()["status"] == "not_ready"
+        assert ready.json()["checks"]["redis"] == "unavailable"
+
+        monkeypatch.setattr(health_api, "check_redis_health", lambda _settings: True)
+        ready = client.get("/api/v1/health/ready")
+        assert ready.status_code == 200
+        assert ready.json()["status"] == "ready"
+
+
+def test_register_login_me_and_rbac_flow(pg_client: TestClient, pg_session: Session) -> None:
+    """Bootstrap admin exists; public dev registration creates analysts; RBAC restricts /users."""
+    from app.core.security import hash_password
+    from app.models import User, UserRole
+
+    admin = User(
+        email="admin@recontact.dev",
+        full_name="Admin Operator",
+        hashed_password=hash_password("AdminPassword123"),
+        role=UserRole.ADMIN,
+        is_active=True,
+    )
+    pg_session.add(admin)
+    pg_session.flush()
     admin_reg = pg_client.post(
         "/api/v1/auth/register",
         json={
@@ -30,10 +72,7 @@ def test_register_login_me_and_rbac_flow(pg_client: TestClient) -> None:
             "password": "AdminPassword123",
         },
     )
-    assert admin_reg.status_code == 201
-    admin_data = admin_reg.json()
-    assert admin_data["role"] == "admin"
-    assert "hashed_password" not in admin_data
+    assert admin_reg.status_code == 409
 
     analyst_reg = pg_client.post(
         "/api/v1/auth/register",
@@ -117,3 +156,32 @@ def test_registration_blocked_when_disabled(pg_session: Session) -> None:
         )
         assert resp.status_code == 403
         assert resp.json()["error"]["code"] == "authorization_error"
+
+
+def test_initial_admin_bootstrap_is_race_safe_and_one_time(pg_session: Session) -> None:
+    from app.models.bootstrap_state import BootstrapState
+    from app.schemas.auth import InitialAdminBootstrapRequest
+
+    state = pg_session.get(BootstrapState, 1)
+    if state is None:
+        state = BootstrapState(id=1)
+        pg_session.add(state)
+        pg_session.flush()
+
+    settings = make_test_settings(ALLOW_DEV_REGISTRATION=False)
+    service = AuthService(db=pg_session, settings=settings)
+    payload = InitialAdminBootstrapRequest(
+        email="bootstrap-admin@recontact.dev",
+        full_name="Bootstrap Admin",
+        password="BootstrapPassword123",
+    )
+    admin = service.bootstrap_initial_admin(payload)
+    pg_session.flush()
+    assert admin.role.value == "admin"
+
+    try:
+        service.bootstrap_initial_admin(payload)
+    except Exception as exc:
+        assert exc.__class__.__name__ in ("ConflictError",)
+    else:
+        raise AssertionError("Repeated bootstrap unexpectedly succeeded.")

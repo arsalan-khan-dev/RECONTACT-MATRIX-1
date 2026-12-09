@@ -23,6 +23,10 @@ class ScopePolicyRepository:
         """Fetch a scope policy by primary key."""
         return self.db.get(ScopePolicy, policy_id)
 
+    def get_by_id_for_update(self, policy_id: UUID) -> ScopePolicy | None:
+        stmt = select(ScopePolicy).where(ScopePolicy.id == policy_id).with_for_update()
+        return self.db.scalar(stmt)
+
     def list_for_target(
         self, target_id: UUID, *, limit: int = 50, offset: int = 0
     ) -> list[ScopePolicy]:
@@ -70,6 +74,7 @@ class ScopePolicyRepository:
         target_id: UUID,
         version: int,
         allowed_lab_identifiers: list[str],
+        allowed_hostnames: list[str],
         allowed_path_prefixes: list[str],
         excluded_paths: list[str],
         max_requests_per_sec: int,
@@ -82,6 +87,7 @@ class ScopePolicyRepository:
             target_id=target_id,
             version=version,
             allowed_lab_identifiers=allowed_lab_identifiers,
+            allowed_hostnames=allowed_hostnames,
             allowed_path_prefixes=allowed_path_prefixes,
             excluded_paths=excluded_paths,
             max_requests_per_sec=max_requests_per_sec,

@@ -14,7 +14,7 @@ from pydantic import (
 )
 
 from app.core.sanitization import sanitize_string
-from app.models.finding import FindingSeverity, FindingStatus, RiskPriority
+from app.models.finding import FindingOrigin, FindingSeverity, FindingStatus, RiskPriority
 from app.schemas.evidence import EvidenceRead
 
 
@@ -67,9 +67,7 @@ class FindingUpdate(BaseModel):
 
     @field_validator("title", "category", "affected_component")
     @classmethod
-    def sanitize_optional_text(
-        cls, value: str | None, info: ValidationInfo
-    ) -> str | None:
+    def sanitize_optional_text(cls, value: str | None, info: ValidationInfo) -> str | None:
         """Trim and sanitize optional finding labels and references."""
         if value is None:
             return None
@@ -81,9 +79,7 @@ class FindingUpdate(BaseModel):
         min_length, max_length = lengths[info.field_name]
         cleaned = sanitize_string(value.strip(), max_length=max_length)
         if not min_length <= len(cleaned) <= max_length:
-            raise ValueError(
-                f"Field must be between {min_length} and {max_length} characters."
-            )
+            raise ValueError(f"Field must be between {min_length} and {max_length} characters.")
         return cleaned
 
     @field_validator("description", "remediation_guidance")
@@ -125,7 +121,7 @@ class FindingStatusUpdate(BaseModel):
 
 
 class FindingRead(BaseModel):
-    """Standard synthetic finding representation."""
+    """Finding representation including explicit provenance."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -138,6 +134,11 @@ class FindingRead(BaseModel):
     status: FindingStatus
     risk_priority: RiskPriority
     risk_score: Decimal | None
+    origin: FindingOrigin = FindingOrigin.SYNTHETIC_FIXTURE
+    execution_mode: str = "synthetic"
+    source_profile_id: str | None = None
+    source_fixture_id: str | None = None
+    source_fixture_version: str | None = None
     affected_component: str
     description: str
     remediation_guidance: str
@@ -151,7 +152,7 @@ class FindingRead(BaseModel):
 
 
 class FindingDetailRead(FindingRead):
-    """Finding detail enriched with synthetic evidence metadata items."""
+    """Finding detail enriched with metadata-only evidence items."""
 
     evidence_items: list[EvidenceRead] = Field(default_factory=list)
 

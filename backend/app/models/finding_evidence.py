@@ -1,10 +1,10 @@
-"""Synthetic FindingEvidence metadata ORM model."""
+"""Metadata-only FindingEvidence ORM model with explicit record origin."""
 
 from enum import StrEnum
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import Enum, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, Enum, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -33,8 +33,15 @@ class FindingEvidence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __tablename__ = "finding_evidence"
     __table_args__ = (
-        UniqueConstraint(
-            "finding_id", "evidence_reference", name="uq_finding_evidence_ref"
+        UniqueConstraint("finding_id", "evidence_reference", name="uq_finding_evidence_ref"),
+        CheckConstraint(
+            "origin IN ('synthetic_fixture', 'authorized_import')",
+            name="origin_allowed",
+        ),
+        CheckConstraint(
+            "execution_mode IN ('synthetic', 'controlled_local', 'authorized_architecture', "
+            "'authorized_config')",
+            name="evidence_execution_mode_allowed",
         ),
     )
 
@@ -51,6 +58,15 @@ class FindingEvidence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
     description: Mapped[str] = mapped_column(Text, nullable=False)
     provenance: Mapped[str] = mapped_column(String(80), nullable=False)
+    origin: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="synthetic_fixture",
+        server_default="synthetic_fixture",
+    )
+    execution_mode: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="synthetic", server_default="synthetic"
+    )
     integrity_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     created_by: Mapped[UUID] = mapped_column(
@@ -59,7 +75,5 @@ class FindingEvidence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         nullable=False,
     )
 
-    finding: Mapped["Finding"] = relationship(
-        "Finding", back_populates="evidence_items"
-    )
+    finding: Mapped["Finding"] = relationship("Finding", back_populates="evidence_items")
     creator: Mapped["User"] = relationship("User", foreign_keys=[created_by])

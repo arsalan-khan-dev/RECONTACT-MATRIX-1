@@ -46,7 +46,65 @@ The API/service layer, rather than the database enum alone, enforces the assessm
 
 Phase 3's PostgreSQL model and API regression tests cover these constraints and relationships. The M5 local integration verification used PostgreSQL 18; the application migrations and tests remain PostgreSQL-backed.
 
+## Phase 4 Additive Intelligence Tables (`0004_security_intelligence`)
+
+Migration `0004_security_intelligence` follows `0003_assessments_findings` and preserves the
+existing records. It adds:
+
+- **Finding provenance:** `findings.origin` distinguishes `synthetic_fixture` and
+  `authorized_import`. Existing rows receive the synthetic default.
+- **Evidence provenance:** `finding_evidence.origin` distinguishes synthetic fixture metadata
+  from authorized imported metadata. This migration adds metadata only; it creates no binary
+  evidence store.
+- **`assessment_authorizations`:** attributable authorization reference, purpose, validity window,
+  pending/approved/rejected state, reviewer, and timestamps. Approval is an application record,
+  not independent validation or permission to contact a target.
+- **`finding_import_batches` and `finding_sources`:** bounded import counts and source lineage,
+  source-level uniqueness, normalized fingerprint, origin, and normalization version. Raw JSON
+  batches are not retained.
+- **`finding_score_assessments`:** canonical CVSS v3.1 vector, server-calculated base score and
+  severity band, independent confidence and basis, calculator version, and assessor.
+- **`finding_intelligence_runs`:** local advisory provider name, input fingerprint, validated
+  structured result, and an advisory-only marker.
+- **`finding_review_items`:** bounded recommendation, submitter, pending/approved/rejected state,
+  reviewer, rationale, and timestamps. There is deliberately no job or execution relationship.
+
+Authorized imports may carry bounded sanitized evidence metadata using existing evidence types.
+Optional hashes are computed only over canonical metadata. The import path rejects common raw HTTP
+request/status lines and sensitive header lines; it does not fetch sources or accept binary/raw
+request-response content. CVSS/confidence records remain separate from Phase 3 risk score,
+severity, and priority.
+
+The migration has not been applied or independently verified in this implementation stage.
+
 ## Deferred Entities
 
 - **Enum vs. `roles` Join Table:** A PostgreSQL `user_role` enum (`admin`, `analyst`, `viewer`) is used for MVP simplicity; a normalized `roles`/`permissions` matrix remains deferred post-MVP.
-- **Deferred Phase 4+ Tables:** `target_credentials`, `assessment_jobs`, `discovered_assets`, `endpoints`, `ai_analysis_records`, `approval_records`, and `reports` remain deferred to later phases.
+- **Deferred Phase 6+ Tables:** `assessment_runs`, `assessment_activity`, discovered assets/endpoints, and any secure object store remain deferred. Credentials are not in scope. Target execution and continuous assessment remain outside Phase 5.
+
+The Phase 4 schema and APIs are implemented and the Phase 5 schema and reporting workflows are
+implemented pending dedicated verification.
+These deferred-table notes do not define permanent product limitations or authorize target
+interaction. See the [Phase 4 plan](PHASE_4_SECURITY_INTELLIGENCE_PLAN.md).
+
+## Phase 5 Implemented Schema (`0005_dashboard_history_reports`)
+
+Migration `0005_dashboard_history_reports` follows `0004_security_intelligence` and is additive.
+It adds:
+
+- `assessment_snapshots`: append-only assessment metadata and sanitized aggregate/timeline payloads
+  plus a canonical source hash.
+- `assessment_finding_snapshots`: immutable finding-state rows for a snapshot, including origin,
+  CVSS, confidence, severity, status, contextual risk, and remediation metadata.
+- `assessment_comparisons`: exact baseline/current snapshot references and canonical comparison
+  payload/hash.
+- `report_records`: snapshot-bound report metadata, format/type/template version, lifecycle, and
+  canonical payload hash.
+- `report_artifacts`: server storage key, MIME type, size, and artifact SHA-256 metadata.
+
+Snapshot origin is explicitly `synthetic_fixture`, `authorized_import`, `legacy`, or `unknown`.
+Unknown provenance is not inferred as synthetic or authorized. Snapshots and comparisons never
+rewrite current assessment/finding rows.
+
+Report storage is server-mediated and does not store binary evidence or raw request/response data.
+Reports may only be generated for completed assessments in the current implementation.

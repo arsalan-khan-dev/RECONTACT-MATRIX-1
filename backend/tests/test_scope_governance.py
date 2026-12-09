@@ -211,9 +211,7 @@ def test_scope_governance_rejects_expired_inactive_and_unconfirmed(pg_session: S
         == "DENY_TARGET_AUTHORIZATION_UNCONFIRMED"
     )
 
-    u3, t_exp, _ = _seed_active_target_and_policy(
-        pg_session, expires_delta=timedelta(minutes=-10)
-    )
+    u3, t_exp, _ = _seed_active_target_and_policy(pg_session, expires_delta=timedelta(minutes=-10))
     assert (
         gov.evaluate_simulated(
             t_exp.id,
@@ -224,9 +222,7 @@ def test_scope_governance_rejects_expired_inactive_and_unconfirmed(pg_session: S
     )
 
 
-def test_scope_evaluate_api_endpoint_and_rbac(
-    pg_client: TestClient, pg_session: Session
-) -> None:
+def test_scope_evaluate_api_endpoint_and_rbac(pg_client: TestClient, pg_session: Session) -> None:
     """POST /targets/{id}/scope-evaluate enforces RBAC, returns is_simulation=True, and audits."""
     user, target, _ = _seed_active_target_and_policy(pg_session)
     _, viewer_token = _make_user_token(

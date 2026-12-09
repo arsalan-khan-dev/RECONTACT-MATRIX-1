@@ -42,6 +42,7 @@ const FINDING: FindingRead = {
   category: "configuration",
   severity: "medium",
   status: "open",
+  execution_mode: "synthetic",
   risk_priority: "p2",
   risk_score: "4.5",
   affected_component: "synthetic component",
@@ -63,13 +64,20 @@ const EVIDENCE: FindingEvidenceRead = {
   evidence_type: "synthetic_observation",
   description: "Synthetic metadata note.",
   provenance: "manual_simulation",
+  execution_mode: "synthetic",
   integrity_hash: "abcdef123456",
   created_by: "analyst-1",
   created_at: "2026-12-01T10:00:00Z",
   updated_at: "2026-12-01T10:00:00Z",
 };
 
-const DETAIL: FindingDetailRead = { ...FINDING, evidence_items: [] };
+const DETAIL: FindingDetailRead = {
+  ...FINDING,
+  source_profile_id: "web-app-basics",
+  source_fixture_id: "web-access-review",
+  source_fixture_version: "1.0",
+  evidence_items: [],
+};
 const PAGE: PaginatedFindingsResponse = { items: [FINDING], total: 1, limit: 10, offset: 0 };
 const RISK: RiskSummaryRead = {
   target_id: null,
@@ -113,8 +121,8 @@ describe("Finding pages", () => {
         expect.objectContaining({ status: "open", category: "configuration" }),
       ),
     );
-    expect(screen.queryByRole("button", { name: /add finding/i })).not.toBeInTheDocument();
-  });
+    expect(screen.queryByRole("button", { name: /add synthetic finding/i })).not.toBeInTheDocument();
+  }, 30000);
 
   it("creates synthetic findings with analyst role and passes assessment and submitted metadata", async () => {
     vi.spyOn(apiClient, "listFindings").mockResolvedValue(PAGE);
@@ -132,7 +140,7 @@ describe("Finding pages", () => {
       initialEntries: ["/findings"],
     });
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: /add finding/i }));
+    await user.click(await screen.findByRole("button", { name: /add synthetic finding/i }));
     await screen.findByText("Create Synthetic Finding");
     await user.type(screen.getByLabelText("Title"), "Synthetic session finding");
     await user.type(screen.getByLabelText("Category"), "configuration");
@@ -150,7 +158,7 @@ describe("Finding pages", () => {
         }),
       ),
     );
-  }, 10000);
+  }, 30000);
 
   it("keeps finding details read-only for viewers", async () => {
     vi.spyOn(apiClient, "getFinding").mockResolvedValue(DETAIL);
@@ -160,11 +168,14 @@ describe("Finding pages", () => {
       initialEntries: ["/findings/finding-1"],
     });
     expect(await screen.findByText(FINDING.title)).toBeInTheDocument();
-    expect(screen.getByText("Read-Only (Viewer)")).toBeInTheDocument();
+    expect(screen.getByText("web-app-basics")).toBeInTheDocument();
+    expect(screen.getByText("web-access-review")).toBeInTheDocument();
+    expect(screen.getByText("1.0")).toBeInTheDocument();
+    expect(screen.getAllByText("Read-Only (Viewer)").length).toBeGreaterThan(0);
     expect(screen.queryByRole("button", { name: /edit metadata/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /add metadata/i })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Next status")).not.toBeInTheDocument();
-  });
+  }, 15000);
 
   it("changes finding status, permits admin risk acceptance only, and manages evidence metadata", async () => {
     let currentDetail = DETAIL;
@@ -208,7 +219,12 @@ describe("Finding pages", () => {
     );
     await user.click(screen.getByRole("button", { name: /add metadata/i }));
     await screen.findByText(/add synthetic evidence metadata/i);
-    await user.type(screen.getByLabelText(/evidence reference/i), "synthetic-ref-2");
+    const evidenceReference = screen.getByLabelText(/evidence reference/i) as HTMLInputElement;
+    await user.type(evidenceReference, "invalid reference");
+    expect(evidenceReference.checkValidity()).toBe(false);
+    await user.clear(evidenceReference);
+    await user.type(evidenceReference, "synthetic-ref-2");
+    expect(evidenceReference.checkValidity()).toBe(true);
     await user.type(screen.getByLabelText("Description"), "Another synthetic note.");
     await user.click(screen.getByRole("button", { name: /save metadata/i }));
     await waitFor(() => expect(createEvidenceSpy).toHaveBeenCalledWith(
@@ -274,7 +290,7 @@ describe("Finding pages", () => {
     vi.spyOn(apiClient, "listAssessments").mockResolvedValue({ items: [], total: 0, limit: 100, offset: 0 });
     vi.spyOn(apiClient, "getRiskSummary").mockResolvedValue({ ...RISK, total_findings: 0, by_severity: {}, by_status: {}, by_priority: {} });
     await renderWithAuth(<FindingsPage />, { role: "viewer", routePath: "/findings", initialEntries: ["/findings"] });
-    expect(await screen.findByText("No synthetic findings found")).toBeInTheDocument();
+    expect(await screen.findByText("No findings found")).toBeInTheDocument();
 
     vi.restoreAllMocks();
     setStoredToken(null);

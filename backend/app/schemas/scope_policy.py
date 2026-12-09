@@ -6,6 +6,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.hostnames import normalize_exact_hostnames
+from app.core.sanitization import sanitize_string
 from app.models.scope_policy import (
     ScanIntensity,
     ScopeAuthorizationStatus,
@@ -51,6 +53,7 @@ class ScopePolicyCreate(BaseModel):
     """Request schema for creating a new draft scope policy version."""
 
     allowed_lab_identifiers: list[str] = Field(min_length=1, max_length=25)
+    allowed_hostnames: list[str] = Field(default_factory=list, max_length=100)
     allowed_path_prefixes: list[str] = Field(default_factory=lambda: ["/"], min_length=1)
     excluded_paths: list[str] = Field(default_factory=list, max_length=100)
     max_requests_per_sec: int = Field(default=2, ge=1, le=20)
@@ -62,6 +65,11 @@ class ScopePolicyCreate(BaseModel):
     def check_lab_identifiers(cls, value: list[str]) -> list[str]:
         """Validate and normalize lab host identifiers."""
         return _normalize_lab_identifiers(value)
+
+    @field_validator("allowed_hostnames")
+    @classmethod
+    def check_allowed_hostnames(cls, value: list[str]) -> list[str]:
+        return normalize_exact_hostnames(value)
 
     @field_validator("allowed_path_prefixes", "excluded_paths")
     @classmethod
@@ -80,17 +88,24 @@ class ScopePolicyUpdate(BaseModel):
     """Partial update schema valid only for pending draft scope policies."""
 
     allowed_lab_identifiers: list[str] | None = Field(default=None, min_length=1, max_length=25)
+    allowed_hostnames: list[str] | None = Field(default=None, max_length=100)
     allowed_path_prefixes: list[str] | None = Field(default=None, min_length=1)
     excluded_paths: list[str] | None = Field(default=None, max_length=100)
     max_requests_per_sec: int | None = Field(default=None, ge=1, le=20)
     scan_intensity: ScanIntensity | None = None
     expires_at: datetime | None = None
+    expected_updated_at: datetime | None = None
 
     @field_validator("allowed_lab_identifiers")
     @classmethod
     def check_lab_identifiers(cls, value: list[str] | None) -> list[str] | None:
         """Validate optional lab identifiers."""
         return None if value is None else _normalize_lab_identifiers(value)
+
+    @field_validator("allowed_hostnames")
+    @classmethod
+    def check_allowed_hostnames(cls, value: list[str] | None) -> list[str] | None:
+        return None if value is None else normalize_exact_hostnames(value)
 
     @field_validator("allowed_path_prefixes", "excluded_paths")
     @classmethod
@@ -110,7 +125,16 @@ class ScopePolicyReviewRequest(BaseModel):
 
     decision: Literal["approve", "reject"]
     activate: bool = True
-    review_note: str | None = Field(default=None, max_length=1000)
+    review_note: str = Field(min_length=10, max_length=1000)
+    expected_updated_at: datetime | None = None
+
+    @field_validator("review_note")
+    @classmethod
+    def sanitize_review_note(cls, value: str) -> str:
+        cleaned = sanitize_string(value.strip(), max_length=1000)
+        if len(cleaned) < 10:
+            raise ValueError("review_note must contain at least 10 characters.")
+        return cleaned
 
 
 class ScopePolicyRevokeRequest(BaseModel):
@@ -153,6 +177,7 @@ class ScopePolicyRead(ScopePolicySummary):
 
     target_id: UUID
     allowed_lab_identifiers: list[str]
+    allowed_hostnames: list[str]
     allowed_path_prefixes: list[str]
     excluded_paths: list[str]
     created_by: UUID

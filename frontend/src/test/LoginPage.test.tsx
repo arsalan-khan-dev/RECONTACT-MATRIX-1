@@ -23,14 +23,21 @@ describe("LoginPage", () => {
 
   it("displays backend authentication error when login fails", async () => {
     const user = userEvent.setup();
-    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-      new Response(
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof Request ? input.url : String(input);
+      if (url.endsWith("/auth/config")) {
+        return new Response(
+          JSON.stringify({ dev_registration_enabled: true, initial_admin_required: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
         JSON.stringify({
           error: { code: "authentication_error", message: "Invalid email or password." },
         }),
         { status: 401, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+      );
+    });
 
     render(
       <MemoryRouter>

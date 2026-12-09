@@ -29,7 +29,7 @@ type LoginFormValues = z.infer<typeof loginSchema>;
 type RegisterFormValues = z.infer<typeof registerSchema>;
 
 export function LoginPage() {
-  const { login, registerDev } = useAuth();
+  const { login, registerDev, authConfig } = useAuth();
   const navigate = useNavigate();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -91,20 +91,27 @@ export function LoginPage() {
               <Lock className="h-4 w-4 text-text-secondary" aria-hidden="true" />
               {mode === "login" ? "Operator Sign In" : "Development Account Registration"}
             </CardTitle>
-            <button
-              type="button"
-              onClick={() => {
-                setSubmitError(null);
-                setMode(mode === "login" ? "register" : "login");
-              }}
-              className="text-xs text-brand hover:underline"
-            >
-              {mode === "login" ? "Dev Register" : "Back to Sign In"}
-            </button>
+            {authConfig?.devRegistrationEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSubmitError(null);
+                  setMode(mode === "login" ? "register" : "login");
+                }}
+                className="text-xs text-brand hover:underline"
+              >
+                {mode === "login" ? "Dev Register" : "Back to Sign In"}
+              </button>
+            )}
           </CardHeader>
 
           <CardContent className="space-y-4">
             {submitError && <ErrorState title="Authentication Error" message={submitError} />}
+            {authConfig?.initialAdminRequired && (
+              <p className="rounded border border-status-medium/40 bg-status-medium/10 px-3 py-2 text-xs text-text-secondary">
+                Initial administrator setup is required. Contact the deployment operator.
+              </p>
+            )}
 
             {mode === "login" ? (
               <form onSubmit={loginForm.handleSubmit(onLoginSubmit)} className="space-y-4" noValidate>

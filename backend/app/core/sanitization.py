@@ -56,7 +56,7 @@ def _sanitize_value(value: Any, *, depth: int, max_depth: int) -> Any:
     if depth > max_depth:
         return "[TRUNCATED_DEPTH]"
 
-    if value is None or isinstance(value, (bool, int, float)):
+    if value is None or isinstance(value, bool | int | float):
         return value
 
     if isinstance(value, str):
@@ -75,7 +75,7 @@ def _sanitize_value(value: Any, *, depth: int, max_depth: int) -> Any:
                 result[key_str] = _sanitize_value(v, depth=depth + 1, max_depth=max_depth)
         return result
 
-    if isinstance(value, (list, tuple, set)):
+    if isinstance(value, list | tuple | set):
         items = list(value)
         sanitized_list = [
             _sanitize_value(item, depth=depth + 1, max_depth=max_depth)

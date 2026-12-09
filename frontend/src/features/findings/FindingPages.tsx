@@ -20,6 +20,7 @@ import {
 } from "../../lib/statusBadges";
 import { useAuth } from "../auth/AuthContext";
 import { EvidenceFormModal, FindingFormModal } from "./FindingFormModal";
+import { FindingIntelligencePanel } from "./FindingIntelligencePanel";
 import type {
   EvidenceCreatePayload,
   EvidenceUpdatePayload,
@@ -150,6 +151,21 @@ export function FindingsPage() {
     },
     { key: "category", header: "Category", render: (row) => <span className="text-xs">{row.category}</span> },
     {
+      key: "origin",
+      header: "Provenance",
+      render: (row) => (
+        <div className="space-y-1">
+          <Badge>{row.origin?.replaceAll("_", " ") ?? "synthetic fixture"}</Badge>
+          <Badge tone="info">{row.execution_mode.replaceAll("_", " ")}</Badge>
+          {row.source_profile_id && row.source_fixture_id && (
+            <span className="block font-mono text-[10px] text-text-muted">
+              {row.source_profile_id} / {row.source_fixture_id}
+            </span>
+          )}
+        </div>
+      ),
+    },
+    {
       key: "severity",
       header: "Severity",
       render: (row) => <Badge tone={findingSeverityTone(row.severity)} className="uppercase">{row.severity}</Badge>,
@@ -181,25 +197,26 @@ export function FindingsPage() {
   ];
 
   if (isForbidden(findingsQuery.error)) {
-    return <PermissionDenied message="Your role cannot view synthetic findings." />;
+    return <PermissionDenied message="Your role cannot view finding records." />;
   }
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold text-text-primary">Synthetic Findings</h1>
-          <p className="text-xs text-text-secondary">Finding metadata, remediation guidance, and risk acceptance.</p>
+          <h1 className="text-lg font-semibold text-text-primary">Findings</h1>
+          <p className="text-xs text-text-secondary">Finding provenance, metadata, remediation guidance, and risk acceptance.</p>
         </div>
         {canWrite ? (
           <Button size="sm" disabled={eligibleAssessments.length === 0} onClick={() => setFormOpen(true)}>
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Finding
+            <Plus className="h-3.5 w-3.5" aria-hidden="true" /> Add Synthetic Finding
           </Button>
         ) : <Badge>Read-Only (Viewer)</Badge>}
       </div>
       <p className="rounded-lg border border-border bg-surface px-4 py-3 text-xs text-text-secondary">
-        Records are synthetic only. No scanners, network probes, uploads, credentials, personal data,
-        exploit payloads, or raw request/response data are handled here.
+        Records may be synthetic or sanitized authorized imports, with provenance kept distinct.
+        This application does not scan targets or accept credentials, personal data, exploit payloads,
+        binary uploads, or raw request/response data.
       </p>
       {actionError ? (
         (isForbidden(actionError) ? <PermissionDenied message="Your role is not permitted to create findings." /> : (
@@ -232,7 +249,7 @@ export function FindingsPage() {
           isLoading={findingsQuery.isLoading}
           error={findingsQuery.isError ? message(findingsQuery.error, "Unable to load findings.") : null}
           onRetry={() => findingsQuery.refetch()}
-          emptyTitle="No synthetic findings found"
+          emptyTitle="No findings found"
           emptyDescription="Adjust filters or add a synthetic finding to an eligible assessment."
         />
         {findingsQuery.data && (
@@ -284,6 +301,8 @@ function EvidenceCard({
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-xs font-semibold">{item.evidence_reference}</span>
             <Badge>{item.evidence_type.replaceAll("_", " ")}</Badge>
+            <Badge>{item.origin?.replaceAll("_", " ") ?? "synthetic fixture"}</Badge>
+            <Badge tone="info">{item.execution_mode.replaceAll("_", " ")}</Badge>
             <Badge tone="info">{item.provenance.replaceAll("_", " ")}</Badge>
           </div>
           <p className="mt-2 text-xs text-text-secondary">{item.description}</p>
@@ -291,7 +310,7 @@ function EvidenceCard({
             <p className="mt-2 break-all font-mono text-[10px] text-text-muted">SHA-256 {item.integrity_hash}</p>
           )}
         </div>
-        {canWrite && (
+        {canWrite && item.execution_mode === "synthetic" && (
           <div className="flex gap-1">
             <Button variant="secondary" size="sm" onClick={onEdit} aria-label={`Edit evidence ${item.evidence_reference}`}>
               <Pencil className="h-3 w-3" aria-hidden="true" />
@@ -396,6 +415,8 @@ export function FindingDetailPage() {
             <Badge tone={findingSeverityTone(finding.severity)} className="uppercase">{finding.severity}</Badge>
             <Badge tone={riskPriorityTone(finding.risk_priority)} className="uppercase">{finding.risk_priority}</Badge>
             <Badge tone={findingStatusTone(finding.status)}>{finding.status.replace("_", " ")}</Badge>
+            <Badge>{finding.origin?.replaceAll("_", " ") ?? "synthetic fixture"}</Badge>
+            <Badge tone="info">{finding.execution_mode.replaceAll("_", " ")}</Badge>
           </div>
           <p className="mt-1 text-xs text-text-secondary">{finding.category} · component: {finding.affected_component}</p>
         </div>
@@ -414,6 +435,13 @@ export function FindingDetailPage() {
             <p><span className="text-text-muted">Risk score (recorded):</span> {finding.risk_score ?? "Not provided"}</p>
             <p><span className="text-text-muted">Reviewed:</span> {finding.reviewed_at ? new Date(finding.reviewed_at).toLocaleString() : "—"}</p>
           </div>
+          {finding.source_profile_id && finding.source_fixture_id && (
+            <div className="grid gap-3 text-xs sm:grid-cols-3">
+              <p><span className="text-text-muted">Source profile:</span> <code>{finding.source_profile_id}</code></p>
+              <p><span className="text-text-muted">Fixture:</span> <code>{finding.source_fixture_id}</code></p>
+              <p><span className="text-text-muted">Fixture version:</span> {finding.source_fixture_version ?? "—"}</p>
+            </div>
+          )}
           <div><h2 className="mb-1 text-xs font-medium text-text-muted">Description</h2><p className="whitespace-pre-wrap text-sm text-text-primary">{finding.description}</p></div>
           <div><h2 className="mb-1 text-xs font-medium text-text-muted">Remediation guidance</h2><p className="whitespace-pre-wrap text-sm text-text-primary">{finding.remediation_guidance}</p></div>
           {finding.risk_rationale && (
@@ -421,6 +449,7 @@ export function FindingDetailPage() {
           )}
         </CardContent>
       </Card>
+      <FindingIntelligencePanel findingId={finding.id} />
       {canWrite && validTransitions.length > 0 && (
         <Card>
           <CardHeader><CardTitle>Status Transition</CardTitle></CardHeader>
@@ -450,17 +479,17 @@ export function FindingDetailPage() {
       {!canWrite && <Badge>Read-Only (Viewer)</Badge>}
       <Card>
         <CardHeader>
-          <CardTitle>Synthetic Evidence Metadata ({finding.evidence_items.length})</CardTitle>
-          {canWrite && <Button size="sm" onClick={() => { setEditingEvidence(null); setEvidenceOpen(true); }}><FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" /> Add Metadata</Button>}
+          <CardTitle>Evidence Metadata ({finding.evidence_items.length})</CardTitle>
+          {canWrite && finding.execution_mode === "synthetic" && <Button size="sm" onClick={() => { setEditingEvidence(null); setEvidenceOpen(true); }}><FilePlus2 className="h-3.5 w-3.5" aria-hidden="true" /> Add Metadata</Button>}
         </CardHeader>
         <CardContent className="space-y-3">
           {finding.evidence_items.length === 0 ? (
-            <p className="text-xs text-text-secondary">No synthetic evidence metadata has been attached.</p>
+            <p className="text-xs text-text-secondary">No evidence metadata has been attached.</p>
           ) : finding.evidence_items.map((item) => (
             <EvidenceCard
               key={item.id}
               item={item}
-              canWrite={canWrite}
+              canWrite={canWrite && item.execution_mode === "synthetic"}
               onEdit={() => { setEditingEvidence(item); setEvidenceOpen(true); }}
               onDelete={() => setPendingDelete(item)}
             />

@@ -48,6 +48,7 @@ export function ScopePolicySection({
     decision: "approve" | "reject";
     activate: boolean;
   } | null>(null);
+  const [reviewNote, setReviewNote] = useState("");
 
   const invalidateAll = () => {
     queryClient.invalidateQueries({ queryKey: ["target", targetId] });
@@ -71,18 +72,27 @@ export function ScopePolicySection({
       id,
       decision,
       activate,
+      reviewNote,
     }: {
       id: string;
       decision: "approve" | "reject";
       activate: boolean;
-    }) => apiClient.reviewScopePolicy(id, { decision, activate }),
+      reviewNote: string;
+    }) => apiClient.reviewScopePolicy(id, {
+      decision,
+      activate,
+      review_note: reviewNote,
+      expected_updated_at: reviewingPolicy?.policy.updated_at,
+    }),
     onSuccess: () => {
       setActionError(null);
       setReviewingPolicy(null);
+      setReviewNote("");
       invalidateAll();
     },
     onError: (err) => {
       setReviewingPolicy(null);
+      setReviewNote("");
       setActionError(err instanceof ApiClientError ? err.message : "Review action failed.");
     },
   });
@@ -195,12 +205,15 @@ export function ScopePolicySection({
                         </Button>
                       )}
 
-                      {isAdmin && isEditableDraft && (
+                      {isAdmin && isEditableDraft && policy.created_by !== user?.id && (
                         <>
                           <Button
                             size="sm"
                             onClick={() =>
-                              setReviewingPolicy({ policy, decision: "approve", activate: true })
+                              {
+                                setReviewNote("");
+                                setReviewingPolicy({ policy, decision: "approve", activate: true });
+                              }
                             }
                           >
                             <CheckCircle className="h-3 w-3" />
@@ -210,7 +223,10 @@ export function ScopePolicySection({
                             variant="danger"
                             size="sm"
                             onClick={() =>
-                              setReviewingPolicy({ policy, decision: "reject", activate: false })
+                              {
+                                setReviewNote("");
+                                setReviewingPolicy({ policy, decision: "reject", activate: false });
+                              }
                             }
                           >
                             <XCircle className="h-3 w-3" />
@@ -255,6 +271,12 @@ export function ScopePolicySection({
                       <span className="text-text-muted">Allowed Labs:</span>{" "}
                       <span className="font-mono text-text-primary">
                         {policy.allowed_lab_identifiers.join(", ")}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-text-muted">Allowed Hostnames:</span>{" "}
+                      <span className="font-mono text-text-primary">
+                        {policy.allowed_hostnames.length ? policy.allowed_hostnames.join(", ") : "None"}
                       </span>
                     </div>
                     <div>
@@ -316,15 +338,27 @@ export function ScopePolicySection({
         variant={reviewingPolicy?.decision === "reject" ? "danger" : "primary"}
         onCancel={() => setReviewingPolicy(null)}
         onConfirm={() => {
-          if (reviewingPolicy) {
+          if (reviewingPolicy && reviewNote.trim().length >= 10) {
             reviewMutation.mutate({
               id: reviewingPolicy.policy.id,
               decision: reviewingPolicy.decision,
               activate: reviewingPolicy.activate,
+              reviewNote: reviewNote.trim(),
             });
           }
         }}
-      />
+      >
+        <label className="block space-y-1 text-xs text-text-secondary">
+          Review rationale (minimum 10 characters)
+          <textarea
+            className="w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+            minLength={10}
+            maxLength={1000}
+            value={reviewNote}
+            onChange={(event) => setReviewNote(event.target.value)}
+          />
+        </label>
+      </ConfirmModal>
 
       <ConfirmModal
         open={Boolean(revokingPolicy)}

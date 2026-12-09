@@ -56,3 +56,29 @@ def test_settings_rejects_invalid_token_expiry() -> None:
             DATABASE_URL="postgresql+psycopg://user:pass@localhost:5432/recontact",
             JWT_ACCESS_TOKEN_EXPIRE_MINUTES=1,
         )
+
+
+def test_production_settings_reject_wildcard_cors_and_relative_report_storage() -> None:
+    with pytest.raises(ValidationError, match="CORS_ORIGINS"):
+        Settings(
+            _env_file=None,
+            APP_ENV="production",
+            JWT_SECRET_KEY="production-signing-key-over-32-characters-long",
+            DATABASE_URL="postgresql+psycopg://user:strongpass@postgres:5432/recontact",
+            ALLOW_DEV_REGISTRATION=False,
+            CORS_ORIGINS=["*"],
+            REDIS_URL="redis://redis:6379/0",
+            REPORT_STORAGE_DIR="/app/storage/reports",
+        )
+
+    with pytest.raises(ValidationError, match="absolute path"):
+        Settings(
+            _env_file=None,
+            APP_ENV="production",
+            JWT_SECRET_KEY="production-signing-key-over-32-characters-long",
+            DATABASE_URL="postgresql+psycopg://user:strongpass@postgres:5432/recontact",
+            ALLOW_DEV_REGISTRATION=False,
+            CORS_ORIGINS=["https://console.example"],
+            REDIS_URL="redis://redis:6379/0",
+            REPORT_STORAGE_DIR="storage/reports",
+        )

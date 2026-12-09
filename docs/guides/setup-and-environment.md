@@ -18,8 +18,20 @@
    python -c "import secrets; print(secrets.token_urlsafe(48))"
    ```
 
-3. Set both `POSTGRES_PASSWORD` and the matching password inside `DATABASE_URL` in `.env`:
+3. Generate a separate Redis password:
+   ```bash
+   python -c "import secrets; print(secrets.token_urlsafe(48))"
+   ```
+   Set `REDIS_PASSWORD` in `.env`. Use URL-safe characters only (the command above does); this
+   avoids ambiguity when the password is included in Redis connection URLs. The Compose file
+   requires this variable, configures Redis `requirepass` while retaining protected mode, and
+   injects the matching authenticated `REDIS_URL`, `CELERY_BROKER_URL`, and
+   `CELERY_RESULT_BACKEND` into both backend and worker. If connecting outside Compose, use the
+   same password in those three URLs.
+
+4. Set both `POSTGRES_PASSWORD` and the matching password inside `DATABASE_URL` in `.env`:
    - `JWT_SECRET_KEY`: Random 32+ char string (must not contain `CHANGE_ME`).
+   - `REDIS_PASSWORD`: Random URL-safe secret (must not contain the example placeholder).
    - `POSTGRES_PASSWORD`: Strong local dev database password.
    - `DATABASE_URL`: `postgresql+psycopg://<user>:<password>@postgres:5432/<db>`
    - `ALLOW_DEV_REGISTRATION`: `true` for local dev account creation via `/api/v1/auth/register` (set `false` outside dev).
@@ -31,8 +43,69 @@
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml up --build
 ```
+The worker is opt-in:
+```bash
+docker compose --env-file .env -f deploy/docker-compose.yml --profile worker up --build
+```
+Set `WORKER_ENABLED=true` before starting the worker profile.
 
 On startup, `backend` automatically executes `alembic upgrade head` via `backend/docker-entrypoint.sh` before starting Uvicorn on port `8000`.
+
+## Isolated Acceptance Runtime
+
+The acceptance runtime is a separate Compose project and never uses the root `.env`. It connects to
+the existing `rtm-devrun` PostgreSQL server only through the dedicated database
+`rtm_acceptance_20261207_2147`; it uses its own Redis service, network, report volume and host
+ports. Backend and worker startup verify `SELECT current_database()` against the expected
+database before migrations or task processing. Test mode refuses the authoritative
+`recontact_matrix` name and fails closed if the expected database identity cannot be verified.
+
+The isolated runtime also joins the existing internal-only `rtm-devrun_recontact_internal`
+network to reach PostgreSQL and the built-in `controlled-fixture` service. It has no host-published
+Redis port and does not attach to the production-like frontend edge network.
+
+Resource prerequisites: do not launch while the host is under sustained CPU pressure or has less
+than 2 GiB available memory. The acceptance services have CPU and memory limits, but those limits
+do not make startup safe when the host is already saturated.
+
+1. Copy the placeholders file and edit the copy. Never put real values in the example:
+   ```powershell
+   Copy-Item .env.acceptance.example .env.acceptance
+   ```
+2. Set `ACCEPTANCE_DATABASE_URL` to the existing `recontact_app` credentials and the exact
+   database name `rtm_acceptance_20261207_2147`, using a URL-encoded password if necessary.
+   Generate distinct URL-safe Redis and JWT secrets for this test runtime.
+3. Verify the configured database name without starting services:
+   ```powershell
+   docker compose --env-file .env.acceptance -f deploy/docker-compose.acceptance.yml --project-name rtm-acceptance config --quiet
+   ```
+   To inspect resolved database identity without printing credentials, query the database from
+   the existing PostgreSQL container:
+   ```powershell
+   docker exec rtm-devrun-postgres-1 psql -U recontact_app -d rtm_acceptance_20261207_2147 -Atc "SELECT current_database(), version_num FROM alembic_version"
+   ```
+4. Only after resource headroom is adequate and runtime launch is explicitly authorized, start:
+   ```powershell
+   docker compose --env-file .env.acceptance -f deploy/docker-compose.acceptance.yml --project-name rtm-acceptance --profile acceptance up --build -d
+   ```
+
+The isolated frontend is at `http://127.0.0.1:5174` and its API is at
+`http://127.0.0.1:18000`. Redis is internal-only. For the one-time Admin bootstrap, use the
+application-supported command with an interactive prompt:
+```powershell
+docker compose --env-file .env.acceptance -f deploy/docker-compose.acceptance.yml --project-name rtm-acceptance exec -it acceptance-api python -m app.bootstrap_admin
+```
+Create the Analyst through the isolated UI's development registration flow. Do not register test
+accounts through the authoritative frontend on port `5173`.
+
+Stop the isolated services without deleting data:
+```powershell
+docker compose --env-file .env.acceptance -f deploy/docker-compose.acceptance.yml --project-name rtm-acceptance stop
+```
+If containers need to be removed, `down` without `-v` preserves the named report volume; it does
+not remove or alter either PostgreSQL database. Never use `down -v`. For recovery, inspect
+`ps`, `logs`, and the DB identity first; correct the isolated environment file and start the
+project again. Do not point recovery commands at the authoritative Compose project.
 
 ### Services & Network Isolation
 
@@ -41,6 +114,7 @@ On startup, `backend` automatically executes `alembic upgrade head` via `backend
 | `postgres` | `recontact_internal` | None | PostgreSQL 16 database |
 | `redis` | `recontact_internal` | None | Redis 7 broker/cache |
 | `backend` | `recontact_internal`, `recontact_edge` | `127.0.0.1:8000` | FastAPI API + Alembic |
+| `worker` | `recontact_internal` | None | Opt-in allowlisted Celery worker |
 | `frontend` | `recontact_edge` | `127.0.0.1:5173` | Vite React UI |
 
 ## Running Tests
@@ -64,4 +138,4 @@ npm run build
 
 - **Backend fails startup validation:** Check that `JWT_SECRET_KEY` is at least 32 characters and neither `JWT_SECRET_KEY` nor `DATABASE_URL` contains `CHANGE_ME`.
 - **`/api/v1/auth/register` returns 403:** Set `ALLOW_DEV_REGISTRATION=true` in `.env` and restart `backend`.
-- **PostgreSQL auth error after changing `.env`:** Run `docker compose --env-file .env -f deploy/docker-compose.yml down -v` to re-initialize the Postgres volume with the updated credentials.
+- **PostgreSQL auth error after changing `.env`:** Changing `POSTGRES_PASSWORD` does not change the password stored in an existing database volume. Preserve the volume and use its valid credentials, or plan a password change only after verifying a backup. Never use `docker compose down -v` on a database volume with data to preserve; use a separate disposable Compose project for clean test databases.

@@ -1,4 +1,4 @@
-import type { ApiErrorPayload, HealthResponse, TokenResponse, User } from "../types/api";
+import type { ApiErrorPayload, AuthConfigRead, HealthResponse, TokenResponse, User } from "../types/api";
 import type {
   AuditOutcome,
   PaginatedAuditLogsResponse,
@@ -40,6 +40,70 @@ import type {
   PaginatedFindingsResponse,
   RiskSummaryRead,
 } from "../types/phase3";
+import type {
+  AssessmentRunCreatePayload,
+  AssessmentAdapterManifestRead,
+  AssessmentRunCancellationPayload,
+  AssessmentRunDetailRead,
+  AssessmentRunRead,
+  AssessmentRunSubmitPayload,
+  AssessmentRunStatus,
+  RunApprovalPayload,
+  RunDispatchPayload,
+  PaginatedAssessmentRunsResponse,
+  PaginatedRunEventsResponse,
+  RunDispatchResponse,
+} from "../types/runs";
+import type {
+  AuthorizationCreatePayload,
+  AuthorizationRead,
+  AuthorizationReviewPayload,
+  AuthorizationRevokePayload,
+  FindingImportBatchRead,
+  FindingImportPayload,
+  FindingScorePayload,
+  FindingScoreRead,
+  FindingSourceRead,
+  IntelligenceRunRead,
+  PaginatedReviewItemsRead,
+  ReviewItemCreatePayload,
+  ReviewItemDecisionPayload,
+  ReviewItemRead,
+} from "../types/phase4";
+import type {
+  AssessmentComparisonPayload,
+  AssessmentComparisonRead,
+  AssessmentSnapshotRead,
+  DashboardFilters,
+  DashboardSummaryRead,
+  DashboardTrendsRead,
+  PaginatedAssessmentHistory,
+  PaginatedRecentAssessments,
+  PaginatedRecentFindings,
+  PaginatedReports,
+  RemediationProgressRead,
+  ReportCreatePayload,
+  ReportRead,
+  ReportFormat,
+} from "../types/phase5";
+import type {
+  ApiOperationMethod,
+  ApiOperationRead,
+  AssetFixtureImportPayload,
+  AssetImportBatchRead,
+  DiscoveredAssetRead,
+  InventoryAssetKind,
+  OpenApiFixtureImportPayload,
+  OpenApiImportBatchRead,
+  PaginatedApiOperationsRead,
+  PaginatedAssetsRead,
+} from "../types/syntheticInventory";
+import type {
+  SyntheticAssessmentProfile,
+  SyntheticProfileApplyPayload,
+  SyntheticProfileApplyRead,
+  SyntheticProfileCatalogRead,
+} from "../types/syntheticProfiles";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") ?? "http://localhost:8000/api/v1";
@@ -122,6 +186,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const apiClient = {
   getHealth: () => request<HealthResponse>("/health"),
+  getAuthConfig: () => request<AuthConfigRead>("/auth/config"),
   login: (email: string, password: string) =>
     request<TokenResponse>("/auth/login", {
       method: "POST",
@@ -276,6 +341,71 @@ export const apiClient = {
   getAssessmentSummary: (assessmentId: string) =>
     request<AssessmentSummaryRead>(`/assessments/${assessmentId}/summary`),
 
+  // Built-in, data-only synthetic assessment profiles
+  listSyntheticProfiles: () =>
+    request<SyntheticProfileCatalogRead>("/synthetic-profiles"),
+  getSyntheticProfile: (profileId: string) =>
+    request<SyntheticAssessmentProfile>(`/synthetic-profiles/${profileId}`),
+  applySyntheticProfile: (assessmentId: string, payload: SyntheticProfileApplyPayload) =>
+    request<SyntheticProfileApplyRead>(
+      `/assessments/${assessmentId}/synthetic-profiles/apply`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  // Assessment run governance and dispatch status (read-only P1 surface)
+  listAssessmentRuns: (params: {
+    assessment_id?: string;
+    target_id?: string;
+    status?: AssessmentRunStatus;
+    limit?: number;
+    offset?: number;
+  } = {}) => request<PaginatedAssessmentRunsResponse>(`/runs${buildQuery(params)}`),
+
+  getAssessmentRun: (runId: string) =>
+    request<AssessmentRunDetailRead>(`/runs/${runId}`),
+  createAssessmentRun: (assessmentId: string, payload: AssessmentRunCreatePayload) =>
+    request<AssessmentRunRead>(`/assessments/${assessmentId}/runs`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listAssessmentAdapters: () =>
+    request<AssessmentAdapterManifestRead[]>("/assessment-adapters"),
+  submitAssessmentRun: (runId: string, payload: AssessmentRunSubmitPayload = {}) =>
+    request<AssessmentRunRead>(`/runs/${runId}/submit`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cancelAssessmentRun: (runId: string, payload: AssessmentRunCancellationPayload) =>
+    request<AssessmentRunRead>(`/runs/${runId}/cancel`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  approveAssessmentRun: (runId: string, payload: RunApprovalPayload) =>
+    request<AssessmentRunRead>(`/runs/${runId}/approve`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  rejectAssessmentRun: (runId: string, payload: RunApprovalPayload) =>
+    request<AssessmentRunRead>(`/runs/${runId}/reject`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  dispatchAssessmentRun: (runId: string, payload: RunDispatchPayload) =>
+    request<RunDispatchResponse>(`/runs/${runId}/dispatch`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listAssessmentRunEvents: (runId: string, params: { limit?: number; offset?: number } = {}) =>
+    request<PaginatedRunEventsResponse>(`/runs/${runId}/events${buildQuery(params)}`),
+
+  getRunDispatchStatus: (runId: string) =>
+    request<RunDispatchResponse>(`/runs/${runId}/dispatch`),
+
   // Synthetic findings, evidence metadata, and database-aggregated risk summary
   listFindings: (params: {
     assessment_id?: string;
@@ -329,4 +459,167 @@ export const apiClient = {
 
   getRiskSummary: (params: { target_id?: string; assessment_id?: string } = {}) =>
     request<RiskSummaryRead>(`/risk-summary${buildQuery(params)}`),
+
+  // Phase 4: authorization and record-only security intelligence
+  listAssessmentAuthorizations: (assessmentId: string) =>
+    request<AuthorizationRead[]>(`/assessments/${assessmentId}/authorizations`),
+
+  createAssessmentAuthorization: (
+    assessmentId: string,
+    payload: AuthorizationCreatePayload,
+  ) =>
+    request<AuthorizationRead>(`/assessments/${assessmentId}/authorizations`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  reviewAuthorization: (authorizationId: string, payload: AuthorizationReviewPayload) =>
+    request<AuthorizationRead>(`/authorizations/${authorizationId}/review`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  revokeAuthorization: (authorizationId: string, payload: AuthorizationRevokePayload) =>
+    request<AuthorizationRead>(`/authorizations/${authorizationId}/revoke`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  createFindingImportBatch: (payload: FindingImportPayload) =>
+    request<FindingImportBatchRead>("/finding-import-batches", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  getFindingImportBatch: (batchId: string) =>
+    request<FindingImportBatchRead>(`/finding-import-batches/${batchId}`),
+
+  getFindingSources: (findingId: string) =>
+    request<FindingSourceRead[]>(`/findings/${findingId}/sources`),
+
+  getFindingScores: (findingId: string) =>
+    request<FindingScoreRead[]>(`/findings/${findingId}/scores`),
+
+  createFindingScore: (findingId: string, payload: FindingScorePayload) =>
+    request<FindingScoreRead>(`/findings/${findingId}/scores`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listFindingIntelligenceRuns: (findingId: string) =>
+    request<IntelligenceRunRead[]>(`/findings/${findingId}/intelligence-runs`),
+
+  createFindingIntelligenceRun: (findingId: string) =>
+    request<IntelligenceRunRead>(`/findings/${findingId}/intelligence-runs`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+
+  getIntelligenceRun: (runId: string) =>
+    request<IntelligenceRunRead>(`/intelligence-runs/${runId}`),
+
+  createFindingReviewItem: (findingId: string, payload: ReviewItemCreatePayload) =>
+    request<ReviewItemRead>(`/findings/${findingId}/review-items`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listReviewItems: (params: { status?: string; limit?: number; offset?: number } = {}) =>
+    request<PaginatedReviewItemsRead>(`/review-items${buildQuery(params)}`),
+
+  getReviewItem: (itemId: string) =>
+    request<ReviewItemRead>(`/review-items/${itemId}`),
+
+  decideReviewItem: (itemId: string, payload: ReviewItemDecisionPayload) =>
+    request<ReviewItemRead>(`/review-items/${itemId}/decision`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  // Synthetic inventory; fixture documents are supplied in the request body and never fetched.
+  listAssets: (
+    targetId: string,
+    params: {
+      asset_kind?: InventoryAssetKind;
+      search?: string;
+      limit?: number;
+      offset?: number;
+    } = {},
+  ) => request<PaginatedAssetsRead>(`/targets/${targetId}/assets${buildQuery(params)}`),
+  getAsset: (targetId: string, assetId: string) =>
+    request<DiscoveredAssetRead>(`/targets/${targetId}/assets/${assetId}`),
+  importAssetFixture: (targetId: string, payload: AssetFixtureImportPayload) =>
+    request<AssetImportBatchRead>(`/targets/${targetId}/asset-imports`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getAssetImportBatch: (batchId: string) =>
+    request<AssetImportBatchRead>(`/asset-import-batches/${batchId}`),
+  importOpenApiFixture: (assetId: string, payload: OpenApiFixtureImportPayload) =>
+    request<OpenApiImportBatchRead>(`/assets/${assetId}/openapi-imports`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getOpenApiImportBatch: (batchId: string) =>
+    request<OpenApiImportBatchRead>(`/openapi-import-batches/${batchId}`),
+  listAssetApiOperations: (
+    targetId: string,
+    assetId: string,
+    params: { method?: ApiOperationMethod; limit?: number; offset?: number } = {},
+  ) =>
+    request<PaginatedApiOperationsRead>(
+      `/targets/${targetId}/assets/${assetId}/api-operations${buildQuery(params)}`,
+    ),
+  getApiOperation: (operationId: string) =>
+    request<ApiOperationRead>(`/api-operations/${operationId}`),
+
+  // Phase 5: dashboard, history, comparison, and reports
+  getDashboardSummary: (params: DashboardFilters = {}) =>
+    request<DashboardSummaryRead>(`/dashboard/summary${buildQuery({ ...params })}`),
+  getDashboardTrends: (params: { granularity?: "day" | "week" | "month"; date_from?: string; date_to?: string } = {}) =>
+    request<DashboardTrendsRead>(`/dashboard/trends${buildQuery(params)}`),
+  getRecentAssessments: (params: { limit?: number; offset?: number } = {}) =>
+    request<PaginatedRecentAssessments>(`/dashboard/recent-assessments${buildQuery(params)}`),
+  getRecentFindings: (params: { limit?: number; offset?: number } = {}) =>
+    request<PaginatedRecentFindings>(`/dashboard/recent-findings${buildQuery(params)}`),
+  getRemediationProgress: () =>
+    request<RemediationProgressRead>("/dashboard/remediation-progress"),
+  listAssessmentHistory: (params: { status?: string; target_id?: string; search?: string; limit?: number; offset?: number } = {}) =>
+    request<PaginatedAssessmentHistory>(`/assessments/history${buildQuery(params)}`),
+  getAssessmentHistory: (assessmentId: string) =>
+    request<Record<string, unknown>>(`/assessments/${assessmentId}/history`),
+  listAssessmentSnapshots: (assessmentId: string) =>
+    request<AssessmentSnapshotRead[]>(`/assessments/${assessmentId}/snapshots`),
+  getAssessmentSnapshot: (snapshotId: string) =>
+    request<AssessmentSnapshotRead>(`/assessment-snapshots/${snapshotId}`),
+  compareAssessments: (payload: AssessmentComparisonPayload) =>
+    request<AssessmentComparisonRead>("/assessments/compare", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getAssessmentComparison: (comparisonId: string) =>
+    request<AssessmentComparisonRead>(`/assessment-comparisons/${comparisonId}`),
+  createAssessmentReport: (assessmentId: string, payload: ReportCreatePayload) =>
+    request<ReportRead>(`/assessments/${assessmentId}/reports`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listReports: (params: { limit?: number; offset?: number } = {}) =>
+    request<PaginatedReports>(`/reports${buildQuery(params)}`),
+  getReport: (reportId: string) =>
+    request<ReportRead>(`/reports/${reportId}`),
+  downloadReport: async (reportId: string, format: ReportFormat): Promise<Blob> => {
+    const token = getStoredToken();
+    const headers = new Headers({ Accept: "*/*" });
+    if (token) headers.set("Authorization", `Bearer ${token}`);
+    const response = await fetch(`${API_BASE_URL}/reports/${reportId}/content/${format}`, { headers });
+    if (!response.ok) throw new ApiClientError(
+      response.status === 410 ? "Report artifact has expired." : "Unable to download report.",
+      response.status,
+      response.status === 410 ? "report_expired" : "http_error",
+    );
+    return response.blob();
+  },
+  retireReport: (reportId: string) =>
+    request<void>(`/reports/${reportId}`, { method: "DELETE" }),
 };

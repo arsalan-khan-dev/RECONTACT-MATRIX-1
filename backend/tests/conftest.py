@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.api.deps import get_auth_service
-from app.core.config import Settings
+from app.core.config import ISOLATED_TEST_DATABASE_NAME, Settings, get_settings
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
@@ -27,9 +27,13 @@ def make_test_settings(**overrides: object) -> Settings:
         "JWT_ACCESS_TOKEN_EXPIRE_MINUTES": 30,
         "ALLOW_DEV_REGISTRATION": True,
         "CORS_ORIGINS": ["http://localhost:5173"],
+        "WORKER_ENABLED": True,
+        "QUEUE_REQUIRE_REDIS": False,
+        "TEST_DATABASE_NAME": ISOLATED_TEST_DATABASE_NAME,
         "DATABASE_URL": os.environ.get(
             "TEST_DATABASE_URL",
-            "postgresql+psycopg://recontact_app:test@postgres:5432/recontact_matrix",
+            f"postgresql+psycopg://recontact_app:test@postgres:5432/"
+            f"{ISOLATED_TEST_DATABASE_NAME}",
         ),
         "REDIS_URL": os.environ.get("REDIS_URL", "redis://redis:6379/0"),
     }
@@ -43,6 +47,14 @@ def pg_session() -> Generator[Session, None, None]:
     db_url = os.environ.get("TEST_DATABASE_URL")
     if not db_url:
         pytest.skip("TEST_DATABASE_URL not set; skipping live PostgreSQL integration test.")
+
+    from sqlalchemy.engine import make_url
+
+    if make_url(db_url).database != ISOLATED_TEST_DATABASE_NAME:
+        pytest.fail(
+            "TEST_DATABASE_URL must target the isolated acceptance database.",
+            pytrace=False,
+        )
 
     engine = create_engine(db_url, pool_pre_ping=True, future=True)
     try:
@@ -82,6 +94,7 @@ def pg_client(pg_session: Session) -> Generator[TestClient, None, None]:
 
     app.dependency_overrides[get_db] = _override_db
     app.dependency_overrides[get_auth_service] = _override_auth_service
+    app.dependency_overrides[get_settings] = lambda: settings
 
     with TestClient(app) as client:
         yield client
