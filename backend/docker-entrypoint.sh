@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-if [ "${APP_ENV:-}" = "test" ]; then
-  echo "Verifying isolated test database identity..."
+if [ "${APP_ENV:-}" = "test" ] || [ "${APP_ENV:-}" = "acceptance" ]; then
+  echo "Verifying isolated runtime database identity..."
   python -m app.db.verify_database
 fi
 

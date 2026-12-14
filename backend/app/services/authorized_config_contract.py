@@ -15,6 +15,7 @@ _PLAN_HASH_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 def authorized_config_run_payload(
     *,
     run_id: UUID,
+    workspace_id: UUID,
     plan_hash: str,
     hostname: str,
     correlation_id: str,
@@ -30,6 +31,7 @@ def authorized_config_run_payload(
         raise ValueError("Authorized configuration attempt number is invalid.")
     return {
         "run_id": str(run_id),
+        "workspace_id": str(workspace_id),
         "plan_hash": plan_hash,
         "hostname": hostname,
         "correlation_id": correlation_id,
@@ -40,6 +42,7 @@ def authorized_config_run_payload(
 def validate_authorized_config_run_payload(payload: object) -> dict[str, object]:
     required = {
         "run_id",
+        "workspace_id",
         "plan_hash",
         "hostname",
         "correlation_id",
@@ -50,6 +53,9 @@ def validate_authorized_config_run_payload(payload: object) -> dict[str, object]
     if not isinstance(payload["run_id"], str):
         raise ValueError("Authorized configuration run ID is invalid.")
     UUID(payload["run_id"])
+    if not isinstance(payload["workspace_id"], str):
+        raise ValueError("Authorized configuration workspace ID is invalid.")
+    UUID(payload["workspace_id"])
     if not isinstance(payload["plan_hash"], str) or not _PLAN_HASH_PATTERN.fullmatch(
         payload["plan_hash"]
     ):

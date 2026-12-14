@@ -73,6 +73,44 @@ def test_authorization_schema_normalizes_hosts_and_rejects_document_or_url_field
         )
 
 
+def test_local_fixture_consent_is_bound_to_the_builtin_fixture() -> None:
+    now = datetime.now(UTC)
+    payload = AuthorizationCreate(
+        authorization_reference="CHAT-CONSENT-20261214",
+        evidence_reference="chat-approval-20261214",
+        authorized_party="ReconTact built-in controlled fixture",
+        purpose="Bounded read-only assessment of the built-in fixture.",
+        authorized_hostnames=["controlled-fixture"],
+        evidence_metadata={"type": "local_fixture_consent"},
+        valid_from=now,
+        valid_until=now + timedelta(days=1),
+    )
+    assert payload.authorized_hostnames == ["controlled-fixture"]
+
+    with pytest.raises(ValidationError):
+        AuthorizationCreate(
+            authorization_reference="CHAT-CONSENT-20261214",
+            evidence_reference="chat-approval-20261214",
+            authorized_party="ReconTact built-in controlled fixture",
+            purpose="Bounded read-only assessment of the built-in fixture.",
+            authorized_hostnames=["example.org"],
+            evidence_metadata={"type": "local_fixture_consent"},
+            valid_from=now,
+            valid_until=now + timedelta(days=1),
+        )
+
+    with pytest.raises(ValidationError):
+        AuthorizationCreate(
+            authorization_reference="CHAT-CONSENT-20261214",
+            authorized_party="ReconTact built-in controlled fixture",
+            purpose="Bounded read-only assessment of the built-in fixture.",
+            authorized_hostnames=["controlled-fixture"],
+            evidence_metadata={"type": "local_fixture_consent"},
+            valid_from=now,
+            valid_until=now + timedelta(days=1),
+        )
+
+
 def test_scope_policy_legacy_payload_defaults_to_empty_exact_hostname_list() -> None:
     payload = ScopePolicyCreate(
         allowed_lab_identifiers=["mock-api:8080"],

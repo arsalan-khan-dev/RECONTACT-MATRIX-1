@@ -10,7 +10,13 @@ interface HeaderProps {
 }
 
 export function Header({ onOpenMobileMenu }: HeaderProps) {
-  const { user, logout } = useAuth();
+  const auth = useAuth();
+  const { user, logout } = auth;
+  const workspaces = auth.workspaces ?? [];
+  const activeWorkspace = auth.activeWorkspace ?? null;
+  const switchWorkspace = auth.switchWorkspace ?? (() => undefined);
+  const workspaceNotice = auth.workspaceNotice ?? null;
+  const clearWorkspaceNotice = auth.clearWorkspaceNotice ?? (() => undefined);
   const location = useLocation();
 
   const currentNav = getNavigationItemForPath(location.pathname);
@@ -18,6 +24,33 @@ export function Header({ onOpenMobileMenu }: HeaderProps) {
   return (
     <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-surface px-4 lg:px-6">
       <div className="flex items-center gap-3">
+        {workspaceNotice && (
+          <button
+            type="button"
+            onClick={clearWorkspaceNotice}
+            className="hidden rounded border border-status-medium/40 px-2 py-1 text-[11px] text-status-medium lg:block"
+            title="Dismiss workspace membership notice"
+          >
+            {workspaceNotice}
+          </button>
+        )}
+        {workspaces.length > 0 && (
+          <label className="hidden items-center gap-2 text-xs text-text-secondary md:flex">
+            <span>Workspace</span>
+            <select
+              aria-label="Active workspace"
+              value={activeWorkspace?.id ?? ""}
+              onChange={(event) => switchWorkspace(event.target.value)}
+              className="h-8 rounded-md border border-border bg-surface px-2 text-xs text-text-primary"
+            >
+              {workspaces.map((workspace) => (
+                <option key={workspace.id} value={workspace.id}>
+                  {workspace.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <button
           type="button"
           onClick={onOpenMobileMenu}

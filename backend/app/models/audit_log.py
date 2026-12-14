@@ -32,6 +32,12 @@ class AuditLog(UUIDPrimaryKeyMixin, Base):
     """Append-only governance and security event record (no updated_at column)."""
 
     __tablename__ = "audit_logs"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
     actor_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),

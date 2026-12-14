@@ -7,7 +7,6 @@ import { LoadingSpinner } from "./components/ui/States";
 import { AuthProvider, useAuth } from "./features/auth/AuthContext";
 import { LoginPage } from "./features/auth/LoginPage";
 import { AuditLogsPage } from "./features/audit/AuditLogsPage";
-import { DashboardPage } from "./features/dashboard/DashboardPage";
 import { ModulePlaceholderPage } from "./features/placeholders/ModulePlaceholderPage";
 import { TargetDetailPage } from "./features/targets/TargetDetailPage";
 import { TargetsPage } from "./features/targets/TargetsPage";
@@ -19,6 +18,11 @@ import {
 } from "./features/surface/SurfacePages";
 import { SettingsPage } from "./features/settings/SettingsPage";
 
+const DashboardPage = lazy(() =>
+  import("./features/dashboard/DashboardPage").then((module) => ({
+    default: module.DashboardPage,
+  })),
+);
 const AssessmentsPage = lazy(() =>
   import("./features/assessments/AssessmentPages").then((module) => ({
     default: module.AssessmentsPage,
@@ -99,7 +103,7 @@ function ProtectedRoutes() {
     <Routes>
       <Route element={<AppShell />}>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
-        <Route path="/dashboard" element={<DashboardPage />} />
+        <Route path="/dashboard" element={<Suspense fallback={<LoadingSpinner label="Loading dashboard..." />}><DashboardPage /></Suspense>} />
         <Route path="/targets" element={<TargetsPage />} />
         <Route path="/targets/:id" element={<TargetDetailPage />} />
         <Route path="/assessments" element={<Suspense fallback={<LoadingSpinner label="Loading assessments..." />}><AssessmentsPage /></Suspense>} />

@@ -1,5 +1,6 @@
 """Persistence and governance boundary for the fixed controlled-local adapter."""
 
+import time
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -15,7 +16,7 @@ from app.models.assessment_run import (
 )
 from app.models.finding import Finding
 from app.models.finding_evidence import EvidenceType, FindingEvidence
-from app.models.security_intelligence import FindingSource
+from app.models.security_intelligence import FindingImportOrigin, FindingSource
 from app.models.user import User
 from app.repositories.assessment_run_repository import AssessmentRunRepository
 from app.schemas.security_intelligence import (
@@ -37,7 +38,7 @@ from app.services.assessment_run_service import AssessmentRunService
 from app.services.evidence_service import compute_canonical_integrity_hash
 from app.services.security_intelligence_service import SecurityIntelligenceService
 
-LOCAL_EXECUTION_MAX_SECONDS = 8
+LOCAL_EXECUTION_MAX_SECONDS = 30
 
 
 def _append_event(
@@ -62,6 +63,7 @@ def _append_event(
     )
     db.add(
         RunEvent(
+            workspace_id=run.workspace_id,
             run_id=run.id,
             sequence_no=sequence,
             event_type=event_type,
@@ -106,9 +108,15 @@ def _store_observations(
     if run.execution_mode == "controlled_local":
         source_name = "controlled-local-fixture-v1"
         evidence_type = EvidenceType.CONFIGURATION_NOTE
+        origin = FindingImportOrigin.SYNTHETIC_FIXTURE
+        authorization_id = None
     elif run.execution_mode == "authorized_config":
         source_name = "authorized-https-configuration-v1"
         evidence_type = EvidenceType.HEADER_SNAPSHOT
+        origin = FindingImportOrigin.AUTHORIZED_IMPORT
+        authorization_id = run.authorization_id
+        if authorization_id is None:
+            raise ValueError("Authorized configuration results require a pinned authorization.")
     else:
         raise ValueError("Unsupported execution mode for observation persistence.")
     observations = result.get("observations")
@@ -128,6 +136,16 @@ def _store_observations(
             evidence_reference=str(item["evidence_reference"]),
             evidence_type=evidence_type,
             description=str(item["evidence_description"]),
+            check_id=str(item["check_id"]) if item.get("check_id") else None,
+            check_version=str(item["check_version"]) if item.get("check_version") else None,
+            affected_url=(
+                str(item["affected_component"]) if item.get("affected_component") else None
+            ),
+            observed_at=(
+                datetime.fromisoformat(str(item["observed_at"]).replace("Z", "+00:00"))
+                if item.get("observed_at")
+                else None
+            ),
         )
         records.append(
             FindingImportRecord(
@@ -136,6 +154,16 @@ def _store_observations(
                 category=str(item["category"]),
                 severity=str(item["severity"]),
                 affected_component=str(item["affected_component"]),
+                check_id=str(item["check_id"]) if item.get("check_id") else None,
+                check_version=str(item["check_version"]) if item.get("check_version") else None,
+                affected_url=(
+                    str(item["affected_component"]) if item.get("affected_component") else None
+                ),
+                observed_at=(
+                    datetime.fromisoformat(str(item["observed_at"]).replace("Z", "+00:00"))
+                    if item.get("observed_at")
+                    else None
+                ),
                 description=str(item["description"]),
                 remediation_guidance=str(item["remediation_guidance"]),
                 confidence=str(item["confidence"]),
@@ -144,12 +172,15 @@ def _store_observations(
             )
         )
 
-    batch = SecurityIntelligenceService(db).import_findings(
+    batch = SecurityIntelligenceService(
+        db,
+        workspace_id=run.workspace_id,
+    ).import_findings(
         FindingImportCreate(
             assessment_id=run.assessment_id,
-            origin="authorized_import",
+            origin=origin,
             source_name=source_name,
-            authorization_id=run.authorization_id,
+            authorization_id=authorization_id,
             records=records,
         ),
         actor=actor,
@@ -191,7 +222,15 @@ def execute_controlled_local_run(
 ) -> dict[str, object]:
     validated = validate_controlled_local_run_payload(payload)
     run_id = UUID(str(validated["run_id"]))
-    run = db.scalar(select(AssessmentRun).where(AssessmentRun.id == run_id).with_for_update())
+    workspace_id = UUID(str(validated["workspace_id"]))
+    run = db.scalar(
+        select(AssessmentRun)
+        .where(
+            AssessmentRun.id == run_id,
+            AssessmentRun.workspace_id == workspace_id,
+        )
+        .with_for_update()
+    )
     if run is None:
         raise ValueError("Controlled-local run was not found.")
     if (
@@ -225,7 +264,7 @@ def execute_controlled_local_run(
             commit_progress=commit_progress,
         )
     try:
-        AssessmentRunService(db).revalidate_run(run)
+        AssessmentRunService(db, workspace_id=run.workspace_id).revalidate_run(run)
     except AppError as exc:
         return _finish_failure(
             db,
@@ -258,16 +297,33 @@ def execute_controlled_local_run(
     if commit_progress:
         db.commit()
 
-    governance = AssessmentRunService(db)
+    governance = AssessmentRunService(db, workspace_id=run.workspace_id)
     requests_started = 0
 
     def cancelled() -> bool:
-        db.expire_all()
-        current_status = db.scalar(select(AssessmentRun.status).where(AssessmentRun.id == run_id))
-        return current_status in (
-            AssessmentRunStatus.CANCELLING,
-            AssessmentRunStatus.CANCELLED,
-        )
+        while True:
+            db.expire_all()
+            current_status = db.scalar(
+                select(AssessmentRun.status).where(AssessmentRun.id == run_id)
+            )
+            if current_status in (
+                AssessmentRunStatus.CANCELLING,
+                AssessmentRunStatus.CANCELLED,
+            ):
+                return True
+            if current_status == AssessmentRunStatus.PAUSED:
+                current_run = db.scalar(
+                    select(AssessmentRun).where(AssessmentRun.id == run_id)
+                )
+                if (
+                    current_run is not None
+                    and current_run.deadline_at
+                    and current_run.deadline_at <= datetime.now(UTC)
+                ):
+                    return True
+                time.sleep(0.1)
+                continue
+            return False
 
     def validate_path(path: str) -> None:
         nonlocal requests_started

@@ -1,5 +1,6 @@
 """Bounded synthetic assessment execution; this module has no target-interaction APIs."""
 
+import time
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -43,6 +44,7 @@ def _append_event(
     ) + 1
     db.add(
         RunEvent(
+            workspace_id=run.workspace_id,
             run_id=run.id,
             sequence_no=sequence,
             event_type=event_type,
@@ -138,6 +140,7 @@ def _fail_run(
 )
 def synthetic_run(
     run_id: str,
+    workspace_id: str,
     plan_hash: str,
     profile_id: str,
     profile_version: str,
@@ -151,6 +154,7 @@ def synthetic_run(
     payload = validate_synthetic_run_payload(
         {
             "run_id": run_id,
+            "workspace_id": workspace_id,
             "plan_hash": plan_hash,
             "profile_id": profile_id,
             "profile_version": profile_version,
@@ -165,10 +169,11 @@ def synthetic_run(
         run = db.scalar(
             select(AssessmentRun)
             .where(AssessmentRun.id == UUID(payload["run_id"]))
-            .with_for_update()
         )
         if run is None:
             raise ValueError("Synthetic run was not found.")
+        if str(run.workspace_id) != workspace_id:
+            raise ValueError("Synthetic run workspace does not match the task.")
         if (
             run.plan_hash != payload["plan_hash"]
             or run.profile_id != profile_id
@@ -185,8 +190,109 @@ def synthetic_run(
             if run.result_summary is None:
                 raise ValueError("Terminal synthetic run has no persisted result summary.")
             return run.result_summary
-        if run.status != AssessmentRunStatus.QUEUED:
+        if run.status not in (
+            AssessmentRunStatus.QUEUED,
+            AssessmentRunStatus.PAUSED,
+            AssessmentRunStatus.RUNNING,
+            AssessmentRunStatus.CANCELLING,
+            AssessmentRunStatus.CANCELLED,
+        ):
             raise ValueError("Synthetic run is not queued.")
+
+        if run.status in (
+            AssessmentRunStatus.CANCELLING,
+            AssessmentRunStatus.CANCELLED,
+        ):
+            now = datetime.now(UTC)
+            previous = run.status
+            run.status = AssessmentRunStatus.CANCELLED
+            run.cancelled_at = now
+            run.completed_at = now
+            run.result_summary = {
+                "status": "cancelled",
+                "profile_id": profile_id,
+                "profile_version": profile_version,
+                "target_interaction": False,
+                "completed_at": now.isoformat(),
+            }
+            run.revision += 1
+            run.updated_at = now
+            _append_event(
+                db,
+                run=run,
+                event_type="run.cancelled",
+                previous_status=previous,
+                payload={"execution_mode": "synthetic"},
+                created_at=now,
+            )
+            db.commit()
+            return run.result_summary
+
+        deadline = datetime.now(UTC).timestamp() + 10
+        while run.status == AssessmentRunStatus.PAUSED:
+            db.commit()
+            if datetime.now(UTC).timestamp() >= deadline:
+                now = datetime.now(UTC)
+                previous = run.status
+                run.status = AssessmentRunStatus.FAILED
+                run.failure_code = "pause_timeout"
+                run.completed_at = now
+                run.result_summary = {
+                    "status": "failed",
+                    "profile_id": profile_id,
+                    "profile_version": profile_version,
+                    "failure_code": "pause_timeout",
+                    "target_interaction": False,
+                    "completed_at": now.isoformat(),
+                }
+                run.revision += 1
+                run.updated_at = now
+                _append_event(
+                    db,
+                    run=run,
+                    event_type="run.failed",
+                    previous_status=previous,
+                    payload={"failure_code": "pause_timeout"},
+                    created_at=now,
+                )
+                db.commit()
+                return run.result_summary
+            time.sleep(0.1)
+            db.expire_all()
+            run = db.scalar(
+                select(AssessmentRun)
+                .where(AssessmentRun.id == UUID(payload["run_id"]))
+            )
+            if run is None:
+                raise ValueError("Synthetic run disappeared while paused.")
+        if run.status in (
+            AssessmentRunStatus.CANCELLING,
+            AssessmentRunStatus.CANCELLED,
+        ):
+            now = datetime.now(UTC)
+            previous = run.status
+            run.status = AssessmentRunStatus.CANCELLED
+            run.cancelled_at = now
+            run.completed_at = now
+            run.result_summary = {
+                "status": "cancelled",
+                "profile_id": profile_id,
+                "profile_version": profile_version,
+                "target_interaction": False,
+                "completed_at": now.isoformat(),
+            }
+            run.revision += 1
+            run.updated_at = now
+            _append_event(
+                db,
+                run=run,
+                event_type="run.cancelled",
+                previous_status=previous,
+                payload={"execution_mode": "synthetic"},
+                created_at=now,
+            )
+            db.commit()
+            return run.result_summary
 
         now = datetime.now(UTC)
         if not _approval_is_current(run, db, now):
@@ -200,7 +306,7 @@ def synthetic_run(
             db.commit()
             return summary
         try:
-            AssessmentRunService(db).revalidate_run(run)
+            AssessmentRunService(db, workspace_id=run.workspace_id).revalidate_run(run)
         except AppError as exc:
             summary = _fail_run(
                 db,
@@ -212,6 +318,43 @@ def synthetic_run(
             db.commit()
             return summary
 
+        previous = run.status
+        locked_run = db.scalar(
+            select(AssessmentRun)
+            .where(AssessmentRun.id == run.id)
+            .with_for_update()
+        )
+        if locked_run is None:
+            raise ValueError("Synthetic run disappeared before execution.")
+        if locked_run.status in (
+            AssessmentRunStatus.CANCELLING,
+            AssessmentRunStatus.CANCELLED,
+        ):
+            now = datetime.now(UTC)
+            cancel_previous = locked_run.status
+            locked_run.status = AssessmentRunStatus.CANCELLED
+            locked_run.cancelled_at = now
+            locked_run.completed_at = now
+            locked_run.result_summary = {
+                "status": "cancelled",
+                "profile_id": profile_id,
+                "profile_version": profile_version,
+                "target_interaction": False,
+                "completed_at": now.isoformat(),
+            }
+            locked_run.revision += 1
+            locked_run.updated_at = now
+            _append_event(
+                db,
+                run=locked_run,
+                event_type="run.cancelled",
+                previous_status=cancel_previous,
+                payload={"execution_mode": "synthetic"},
+                created_at=now,
+            )
+            db.commit()
+            return locked_run.result_summary
+        run = locked_run
         previous = run.status
         run.status = AssessmentRunStatus.RUNNING
         run.started_at = run.started_at or now
@@ -247,6 +390,57 @@ def synthetic_run(
             profile_version=profile_version,
             completed_at=completed_at,
         )
+        previous = run.status
+        locked_run = db.scalar(
+            select(AssessmentRun)
+            .where(AssessmentRun.id == run.id)
+            .with_for_update()
+        )
+        if locked_run is None:
+            raise ValueError("Synthetic run disappeared before completion.")
+        if locked_run.status in (
+            AssessmentRunStatus.PAUSE_REQUESTED,
+            AssessmentRunStatus.PAUSED,
+            AssessmentRunStatus.CANCELLING,
+            AssessmentRunStatus.CANCELLED,
+        ):
+            if locked_run.status in (
+                AssessmentRunStatus.CANCELLING,
+                AssessmentRunStatus.CANCELLED,
+            ):
+                now = datetime.now(UTC)
+                cancel_previous = locked_run.status
+                locked_run.status = AssessmentRunStatus.CANCELLED
+                locked_run.cancelled_at = now
+                locked_run.completed_at = now
+                locked_run.result_summary = {
+                    "status": "cancelled",
+                    "profile_id": profile_id,
+                    "profile_version": profile_version,
+                    "target_interaction": False,
+                    "completed_at": now.isoformat(),
+                }
+                locked_run.revision += 1
+                locked_run.updated_at = now
+                _append_event(
+                    db,
+                    run=locked_run,
+                    event_type="run.cancelled",
+                    previous_status=cancel_previous,
+                    payload={"execution_mode": "synthetic"},
+                    created_at=now,
+                )
+                db.commit()
+                return locked_run.result_summary
+            db.rollback()
+            return {
+                "status": "paused",
+                "profile_id": profile_id,
+                "profile_version": profile_version,
+                "target_interaction": False,
+                "completed_at": datetime.now(UTC).isoformat(),
+            }
+        run = locked_run
         previous = run.status
         run.status = AssessmentRunStatus.COMPLETED
         run.completed_at = completed_at

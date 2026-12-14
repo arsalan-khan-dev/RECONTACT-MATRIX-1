@@ -14,23 +14,47 @@ class TargetRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def get_by_id(self, target_id: UUID) -> Target | None:
+    def get_by_id(self, target_id: UUID, workspace_id: UUID | None = None) -> Target | None:
         """Fetch a target by primary key."""
-        return self.db.get(Target, target_id)
-
-    def get_by_id_for_update(self, target_id: UUID) -> Target | None:
-        """Fetch a target with a PostgreSQL row lock."""
-        stmt = select(Target).where(Target.id == target_id).with_for_update()
+        if workspace_id is None:
+            return None
+        stmt = select(Target).where(
+            Target.id == target_id,
+            Target.workspace_id == workspace_id,
+        )
         return self.db.scalar(stmt)
 
-    def get_by_name_ci(self, name: str) -> Target | None:
+    def get_by_id_for_update(
+        self,
+        target_id: UUID,
+        workspace_id: UUID | None = None,
+    ) -> Target | None:
+        """Fetch a target with a PostgreSQL row lock."""
+        if workspace_id is None:
+            return None
+        stmt = select(Target).where(
+            Target.id == target_id,
+            Target.workspace_id == workspace_id,
+        ).with_for_update()
+        return self.db.scalar(stmt)
+
+    def get_by_name_ci(
+        self,
+        name: str,
+        workspace_id: UUID | None = None,
+    ) -> Target | None:
         """Fetch a target by case-insensitive name match."""
-        stmt = select(Target).where(func.lower(Target.name) == name.strip().lower())
+        if workspace_id is None:
+            return None
+        filters = [func.lower(Target.name) == name.strip().lower()]
+        filters.append(Target.workspace_id == workspace_id)
+        stmt = select(Target).where(*filters)
         return self.db.scalar(stmt)
 
     def list_targets(
         self,
         *,
+        workspace_id: UUID | None = None,
         status: TargetStatus | None = None,
         target_type: TargetType | None = None,
         search: str | None = None,
@@ -38,7 +62,9 @@ class TargetRepository:
         offset: int = 0,
     ) -> tuple[list[Target], int]:
         """Return filtered, paginated targets ordered newest-first."""
-        filters = []
+        if workspace_id is None:
+            return [], 0
+        filters = [Target.workspace_id == workspace_id]
         if status is not None:
             filters.append(Target.status == status)
         if target_type is not None:
@@ -63,6 +89,7 @@ class TargetRepository:
     def create(
         self,
         *,
+        workspace_id: UUID,
         name: str,
         description: str | None,
         target_type: TargetType,
@@ -74,6 +101,7 @@ class TargetRepository:
     ) -> Target:
         """Insert a new draft Target."""
         target = Target(
+            workspace_id=workspace_id,
             name=name,
             description=description,
             target_type=target_type,

@@ -62,9 +62,19 @@ class AssessmentRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """A separate, exact-plan governance lifecycle for an assessment run."""
 
     __tablename__ = "assessment_runs"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         UniqueConstraint("assessment_id", "run_number", name="uq_assessment_runs_number"),
-        UniqueConstraint("idempotency_key", name="uq_assessment_runs_idempotency_key"),
+        UniqueConstraint(
+            "workspace_id",
+            "idempotency_key",
+            name="uq_assessment_runs_workspace_idempotency_key",
+        ),
         CheckConstraint("run_number >= 1", name="assessment_run_number_positive"),
         CheckConstraint("revision >= 1", name="assessment_run_revision_positive"),
         CheckConstraint("current_attempt >= 0", name="assessment_run_attempt_nonnegative"),
@@ -213,6 +223,12 @@ class RunApproval(UUIDPrimaryKeyMixin, Base):
     """Immutable run-plan approval or rejection decision history."""
 
     __tablename__ = "run_approvals"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         UniqueConstraint("run_id", "decision_number", name="uq_run_approvals_decision_number"),
         CheckConstraint("decision_number >= 1", name="run_approval_decision_number_positive"),
@@ -295,6 +311,12 @@ class RunEvent(UUIDPrimaryKeyMixin, Base):
     """Append-only ordered lifecycle and control event history."""
 
     __tablename__ = "run_events"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         UniqueConstraint("run_id", "sequence_no", name="uq_run_events_sequence"),
         CheckConstraint("sequence_no >= 1", name="run_event_sequence_positive"),

@@ -45,9 +45,13 @@ class RunDispatchRepository:
     def get_attempt_by_idempotency_key(
         self,
         idempotency_key: str,
+        workspace_id: UUID | None = None,
     ) -> RunDispatchAttempt | None:
+        if workspace_id is None:
+            return None
         stmt = select(RunDispatchAttempt).where(
-            RunDispatchAttempt.idempotency_key == idempotency_key
+            RunDispatchAttempt.idempotency_key == idempotency_key,
+            RunDispatchAttempt.workspace_id == workspace_id,
         )
         return self.db.scalar(stmt)
 
@@ -78,6 +82,7 @@ class RunDispatchRepository:
     def create_outbox(
         self,
         *,
+        workspace_id: UUID | None = None,
         run_id: UUID,
         plan_hash: str,
         payload: dict,
@@ -90,6 +95,7 @@ class RunDispatchRepository:
         task_name: str = "worker.health",
     ) -> RunDispatchOutbox:
         outbox = RunDispatchOutbox(
+            workspace_id=workspace_id,
             run_id=run_id,
             task_name=task_name,
             plan_hash=plan_hash,
@@ -108,6 +114,7 @@ class RunDispatchRepository:
     def create_attempt(
         self,
         *,
+        workspace_id: UUID | None = None,
         outbox_id: UUID,
         attempt_number: int,
         request_type: RunDispatchRequestType,
@@ -121,6 +128,7 @@ class RunDispatchRepository:
         created_at: datetime,
     ) -> RunDispatchAttempt:
         attempt = RunDispatchAttempt(
+            workspace_id=workspace_id,
             outbox_id=outbox_id,
             attempt_number=attempt_number,
             request_type=request_type,

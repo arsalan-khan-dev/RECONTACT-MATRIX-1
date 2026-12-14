@@ -119,6 +119,8 @@ class OpenApiFixtureImport(StrictSchema):
         return _validate_source_name(value)
 
 
+
+
 class AssetImportBatchRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -181,10 +183,13 @@ class OpenApiImportBatchRead(BaseModel):
 
 
 class ApiOperationParameterRead(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     name: str
     location: Literal["path", "query", "header", "cookie"]
     required: bool
     schema_type: str | None
+    schema_metadata: dict[str, object] | None = Field(default=None, alias="schema")
 
 
 class ApiOperationRead(BaseModel):
@@ -199,6 +204,13 @@ class ApiOperationRead(BaseModel):
     summary: str | None
     deprecated: bool
     parameters: list[ApiOperationParameterRead]
+    request_schemas: list[dict[str, object]]
+    response_schemas: list[dict[str, object]]
+    security_declared: bool
+    auth_required: bool
+    security_requirements: list[list[str]]
+    security_schemes: list[dict[str, str]]
+    documented_auth_responses: list[str]
     fingerprint: str
     created_by: UUID
     created_at: datetime

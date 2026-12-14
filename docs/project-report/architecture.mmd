@@ -1,0 +1,7 @@
+flowchart LR
+  UI[React / TypeScript Frontend] -->|HTTPS JSON| API[FastAPI Backend]
+  API --> DB[(PostgreSQL)]
+  API --> REDIS[(Redis)]
+  REDIS --> CELERY[Celery Worker]
+  CELERY --> ADAPTER[Assessment Services]
+  ADAPTER --> FIXTURE[Controlled Fixture]

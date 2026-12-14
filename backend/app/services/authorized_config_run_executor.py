@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID
@@ -227,7 +228,15 @@ def execute_authorized_config_run(
 ) -> dict[str, object]:
     validated = validate_authorized_config_run_payload(payload)
     run_id = UUID(str(validated["run_id"]))
-    run = db.scalar(select(AssessmentRun).where(AssessmentRun.id == run_id).with_for_update())
+    workspace_id = UUID(str(validated["workspace_id"]))
+    run = db.scalar(
+        select(AssessmentRun)
+        .where(
+            AssessmentRun.id == run_id,
+            AssessmentRun.workspace_id == workspace_id,
+        )
+        .with_for_update()
+    )
     if run is None:
         raise ValueError("Authorized configuration run was not found.")
     if (
@@ -261,7 +270,7 @@ def execute_authorized_config_run(
             request_count=0,
             commit_progress=commit_progress,
         )
-    governance = AssessmentRunService(db)
+    governance = AssessmentRunService(db, workspace_id=run.workspace_id)
     try:
         governance.revalidate_run(run)
     except AppError as exc:
@@ -300,12 +309,20 @@ def execute_authorized_config_run(
     scope_validations = 0
 
     def cancelled() -> bool:
-        db.expire_all()
-        current_status = db.scalar(select(AssessmentRun.status).where(AssessmentRun.id == run_id))
-        return current_status in (
-            AssessmentRunStatus.CANCELLING,
-            AssessmentRunStatus.CANCELLED,
-        )
+        while True:
+            db.expire_all()
+            current_status = db.scalar(
+                select(AssessmentRun.status).where(AssessmentRun.id == run_id)
+            )
+            if current_status in (
+                AssessmentRunStatus.CANCELLING,
+                AssessmentRunStatus.CANCELLED,
+            ):
+                return True
+            if current_status == AssessmentRunStatus.PAUSED:
+                time.sleep(0.1)
+                continue
+            return False
 
     def validate_scope() -> None:
         nonlocal requests_started, scope_validations

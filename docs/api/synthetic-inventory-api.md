@@ -4,8 +4,8 @@ These inventory endpoints accept only caller-supplied JSON/YAML text and persist
 synthetic metadata. They do not read server-side file paths, fetch URLs, resolve DNS, crawl,
 send HTTP requests, or contact targets. OpenAPI `servers`, examples, request/response bodies,
 and remote references are not used to make requests; only local path/method and minimal
-parameter metadata are retained. External path-item references are rejected and parameter
-references are skipped rather than resolved.
+parameter/schema metadata are retained. External references are rejected; local references
+are recorded as labels but never resolved.
 
 All routes are under `/api/v1`. Authenticated users may read records. `admin` and `analyst`
 roles may import. Imports are limited to 256 KiB per document, 100 asset records per asset
@@ -48,9 +48,37 @@ metadata returns `409`.
 
 The parser supports OpenAPI 3.0/3.1 and Swagger 2.0 route/method metadata. It inventories
 `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, and `HEAD` operations. Parameter records
-contain only name, location, required flag, and primitive schema type. Schema examples,
-security credentials, payloads, and server addresses are not retained. References are never
-dereferenced. The target route path is a local metadata template and is never requested.
+contain name, location, required flag, primitive type, and bounded structural schema metadata.
+Request/response schemas retain only structural keywords (such as type, properties, and
+required fields); defaults, examples, payload values, and server addresses are not retained.
+Security scheme names/types, operation security declarations, and documented `401`, `403`, or
+`4XX` responses are recorded as metadata only. References are never dereferenced. The target
+route path is a local metadata template and is never requested.
+
+Controlled-local assessment reads only the built-in fixture's fixed web page and OpenAPI
+document. It inventories the document's methods, parameters, schema shapes, authentication
+declarations, and documented access-control responses. Authentication/access-control results
+are documentation-presence indicators, not authorization tests: no credentials are supplied,
+no protected endpoint is replayed, and no exploit checks are performed. Findings and evidence
+are low-confidence normalized fixture observations and are included in assessment snapshots
+and reports with fixture provenance.
+
+## GraphQL and WebSocket fixture
+
+`POST /assets/{asset_id}/protocol-fixture-imports` accepts a JSON/YAML fixture with
+`schema_version: 1`, a GraphQL SDL string, and up to 100 WebSocket route declarations. SDL
+parsing is capped at 50,000 tokens, 200 types, 2,000 fields, and 2,000 field arguments.
+Executable operations, schema extensions, and URLs in the SDL are rejected. The fixture
+contains route templates only (never hostnames or URLs), and each endpoint records only `ws`/`wss`,
+authentication declaration, origin-policy declaration, and optional subprotocol labels.
+
+The local validator checks GraphQL SDL syntax/schema references and reports static advisory
+notes for explicitly declared cleartext transport, missing authentication declaration, or a
+wildcard/unspecified origin policy. These notes describe fixture metadata only; they do not
+establish runtime behavior or initiate WebSocket connections. Type/field metadata, endpoint
+declarations, sanitized evidence, and a document hash are persisted; raw SDL and fixture text
+are not. The response includes the import record and bounded static notes. Read recent imports
+with `GET /targets/{target_id}/assets/{asset_id}/protocol-inventory-imports`.
 
 ## Read endpoints
 
@@ -62,6 +90,8 @@ dereferenced. The target route path is a local metadata template and is never re
 | `GET` | `/targets/{target_id}/assets/{asset_id}/api-operations` | List the asset's imported operations. |
 | `GET` | `/api-operations/{operation_id}` | Read one operation. |
 | `GET` | `/openapi-import-batches/{batch_id}` | Read OpenAPI import provenance and counts. |
+| `POST` | `/assets/{asset_id}/protocol-fixture-imports` | Import and statically validate local GraphQL/WebSocket metadata. |
+| `GET` | `/targets/{target_id}/assets/{asset_id}/protocol-inventory-imports` | List persisted GraphQL/WebSocket fixture inventory. |
 
 Asset and operation rows are immutable inventory records in this foundation. Exact repeated
 operations link to existing rows; re-importing the same asset/method/path with changed metadata

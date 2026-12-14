@@ -91,6 +91,9 @@ export function SecurityIntelligencePage() {
       ]);
     },
   });
+  const geminiSummaryMutation = useMutation({
+    mutationFn: (id: string) => apiClient.createGeminiAssessmentSummary(id),
+  });
 
   const selectedAssessment = assessmentsQuery.data?.items.find((item) => item.id === assessmentId);
   const importable = selectedAssessment && !["completed", "cancelled"].includes(selectedAssessment.status);
@@ -212,6 +215,55 @@ export function SecurityIntelligencePage() {
           <p>Authorization records support governance and traceability only. This application currently does not contact assessment targets.</p>
         </CardContent>
       </Card>
+      {canWrite && selectedAssessment && (
+        <Card>
+          <CardHeader>
+            <div>
+              <CardTitle>Gemini Assessment Summary</CardTitle>
+              <p className="mt-1 text-xs text-text-secondary">Summarizes only the selected assessment and its existing findings. It does not initiate or approve an assessment.</p>
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {geminiSummaryMutation.isError && <ErrorState title="Gemini Unavailable" message={errorMessage(geminiSummaryMutation.error)} />}
+            {geminiSummaryMutation.data?.assessment_id === selectedAssessment.id && (
+              <>
+                <p role="status" className="text-xs text-text-secondary">
+                  Gemini response ready for {geminiSummaryMutation.data.finding_count} recorded findings.
+                </p>
+                <section className="rounded border border-border p-3">
+                  <h3 className="text-xs font-medium text-text-primary">Existing assessment records</h3>
+                  <pre className="mt-2 whitespace-pre-wrap break-words text-xs text-text-secondary">{JSON.stringify(geminiSummaryMutation.data.source_records, null, 2)}</pre>
+                </section>
+                <section className="rounded border border-brand/30 bg-brand/5 p-3">
+                  <h3 className="text-xs font-medium text-text-primary">Gemini-generated summary</h3>
+                  <p className="mt-1 text-xs text-text-secondary">{geminiSummaryMutation.data.explanation_notice}</p>
+                  <dl className="mt-3 space-y-2 text-xs text-text-secondary">
+                    {([
+                      ["summary", geminiSummaryMutation.data.summary],
+                      ["explanation", geminiSummaryMutation.data.explanation],
+                      ["severity explanation", geminiSummaryMutation.data.severity_explanation],
+                      ["suggested remediation", geminiSummaryMutation.data.suggested_remediation],
+                      ["assessment summary", geminiSummaryMutation.data.assessment_summary],
+                    ] as const).map(([label, value]) => (
+                      <div key={label}>
+                        <dt className="font-medium text-text-primary">{label}</dt>
+                        <dd className="mt-0.5 whitespace-pre-wrap">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              </>
+            )}
+            <Button
+              size="sm"
+              loading={geminiSummaryMutation.isPending}
+              onClick={() => geminiSummaryMutation.mutate(selectedAssessment.id)}
+            >
+              Generate Gemini summary
+            </Button>
+          </CardContent>
+        </Card>
+      )}
       <Link to="/reviews" className="text-xs text-brand hover:underline">Open the human finding review queue</Link>
     </div>
   );

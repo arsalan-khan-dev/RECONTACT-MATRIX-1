@@ -125,6 +125,9 @@ docker run --rm -v recontact-matrix-prod_report_artifacts:/data -v "${PWD}:/back
 
 ## Remaining production work
 
-This foundation does not implement tenant isolation, external AI providers, worker execution,
-scanner integrations, WORM audit storage, external secrets management, certificate management,
-HA, metrics, tracing, or encrypted credential storage.
+This foundation does not implement tenant isolation, worker execution, scanner integrations, WORM
+audit storage, external secrets management, certificate management, HA, metrics, tracing, or
+encrypted credential storage.
+Optional Google Gemini assistance is available when backend-only keys are configured; production
+deployments must inject them through a protected secrets mechanism. See the
+[Gemini integration guide](gemini-integration.md) for shared-quota limitations and key handling.

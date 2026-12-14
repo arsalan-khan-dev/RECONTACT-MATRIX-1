@@ -50,6 +50,33 @@ def test_liveness_and_readiness_are_separate(monkeypatch) -> None:
         assert ready.json()["status"] == "ready"
 
 
+def test_app_factory_settings_and_workspace_cors() -> None:
+    settings = make_test_settings(
+        APP_NAME="Configured API",
+        APP_VERSION="test-build",
+        CORS_ORIGINS=["https://console.example"],
+    )
+    app = create_app(settings_override=settings)
+
+    with TestClient(app) as client:
+        live = client.get("/api/v1/health/live")
+        assert live.status_code == 200
+        assert live.json()["service"] == "Configured API"
+        assert live.json()["version"] == "test-build"
+        assert live.json()["environment"] == "test"
+
+        preflight = client.options(
+            "/api/v1/health",
+            headers={
+                "Origin": "https://console.example",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "X-Workspace-ID",
+            },
+        )
+        assert preflight.status_code == 200
+        assert "x-workspace-id" in preflight.headers["access-control-allow-headers"].lower()
+
+
 def test_register_login_me_and_rbac_flow(pg_client: TestClient, pg_session: Session) -> None:
     """Bootstrap admin exists; public dev registration creates analysts; RBAC restricts /users."""
     from app.core.security import hash_password

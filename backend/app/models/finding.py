@@ -72,6 +72,12 @@ class Finding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Synthetic finding record associated with an assessment and target."""
 
     __tablename__ = "findings"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         CheckConstraint(
             "risk_score IS NULL OR (risk_score >= 0.0 AND risk_score <= 10.0)",
@@ -141,6 +147,10 @@ class Finding(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     source_profile_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     source_fixture_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     source_fixture_version: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    check_id: Mapped[str | None] = mapped_column(String(120), nullable=True, index=True)
+    check_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    affected_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     affected_component: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     remediation_guidance: Mapped[str] = mapped_column(Text, nullable=False)

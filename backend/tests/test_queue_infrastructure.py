@@ -24,6 +24,7 @@ from tests.conftest import TEST_JWT_SECRET
 def _settings() -> Settings:
     return Settings(
         _env_file=None,
+        APP_ENV="development",
         JWT_SECRET_KEY=TEST_JWT_SECRET,
         DATABASE_URL="postgresql+psycopg://user:pass@localhost:5432/recontact",
         REDIS_URL="redis://redis:6379/0",
@@ -84,6 +85,7 @@ def test_synthetic_profile_payload_is_exact_and_bounded() -> None:
     run_id = UUID("5d8a56a8-6fe5-4db4-b06c-4c0aa2414a08")
     payload = synthetic_run_payload(
         run_id=run_id,
+        workspace_id=UUID("5d8a56a8-6fe5-4db4-b06c-4c0aa2414a09"),
         plan_hash="a" * 64,
         profile_id=SYNTHETIC_PROFILE_ID,
         profile_version=SYNTHETIC_PROFILE_VERSION,
@@ -92,6 +94,7 @@ def test_synthetic_profile_payload_is_exact_and_bounded() -> None:
     )
     assert set(payload) == {
         "run_id",
+        "workspace_id",
         "plan_hash",
         "profile_id",
         "profile_version",

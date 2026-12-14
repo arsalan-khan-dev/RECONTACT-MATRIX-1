@@ -49,6 +49,7 @@ from app.schemas.security_intelligence import (
 from app.services.audit_service import AuditService
 from app.services.cvss31 import calculate_cvss31_base_score
 from app.services.evidence_service import compute_canonical_integrity_hash
+from app.services.gemini_service import GeminiService, GeminiServiceError
 
 
 class AdvisoryProvider(Protocol):
@@ -102,10 +103,14 @@ class SecurityIntelligenceService:
         audit_service: AuditService | None = None,
         provider: AdvisoryProvider | None = None,
         local_advisory_enabled: bool = False,
+        gemini_service: GeminiService | None = None,
+        workspace_id: UUID | None = None,
     ) -> None:
         self.db = db
+        self.workspace_id = workspace_id
         self.audit = audit_service or AuditService(db)
         self.provider = provider or (LocalAdvisoryProvider() if local_advisory_enabled else None)
+        self.gemini = gemini_service
 
     def _audit(
         self,
@@ -143,13 +148,19 @@ class SecurityIntelligenceService:
                 metadata={"reason": "analyst_role_required"},
             )
             raise AuthorizationError("Only analysts can create authorization records.")
-        assessment = self.db.get(Assessment, assessment_id)
+        assessment = self.db.scalar(
+            select(Assessment).where(
+                Assessment.id == assessment_id,
+                Assessment.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
         if assessment is None:
             raise NotFoundError("Assessment not found.")
         now = datetime.now(UTC)
         if payload.valid_until <= now:
             raise ConflictError("Authorization validity must extend into the future.")
         item = AssessmentAuthorization(
+            workspace_id=self.workspace_id,
             assessment_id=assessment_id,
             authorization_reference=payload.authorization_reference,
             evidence_reference=payload.evidence_reference,
@@ -183,7 +194,17 @@ class SecurityIntelligenceService:
         return item
 
     def list_authorizations(self, assessment_id: UUID) -> list[AssessmentAuthorization]:
-        if self.db.get(Assessment, assessment_id) is None:
+        assessment = (
+            self.db.scalar(
+                select(Assessment).where(
+                    Assessment.id == assessment_id,
+                    Assessment.workspace_id == self.workspace_id,
+                )
+            )
+            if self.workspace_id is not None
+            else None
+        )
+        if assessment is None:
             raise NotFoundError("Assessment not found.")
         return list(
             self.db.scalars(
@@ -207,7 +228,12 @@ class SecurityIntelligenceService:
                 metadata={"reason": "admin_role_required"},
             )
             raise AuthorizationError("Only admins can review authorization records.")
-        item = self.db.get(AssessmentAuthorization, authorization_id)
+        item = self.db.scalar(
+            select(AssessmentAuthorization).where(
+                AssessmentAuthorization.id == authorization_id,
+                AssessmentAuthorization.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
         if item is None:
             raise NotFoundError("Authorization record not found.")
         legacy_pending_verification = (
@@ -266,7 +292,12 @@ class SecurityIntelligenceService:
     def revoke_authorization(
         self, authorization_id: UUID, payload: AuthorizationRevoke, actor: User
     ) -> AssessmentAuthorization:
-        item = self.db.get(AssessmentAuthorization, authorization_id)
+        item = self.db.scalar(
+            select(AssessmentAuthorization).where(
+                AssessmentAuthorization.id == authorization_id,
+                AssessmentAuthorization.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
         if item is None:
             raise NotFoundError("Authorization record not found.")
         if item.status not in (AuthorizationStatus.PENDING, AuthorizationStatus.APPROVED):
@@ -289,7 +320,12 @@ class SecurityIntelligenceService:
         return item
 
     def import_findings(self, payload: FindingImportCreate, actor: User) -> FindingImportBatch:
-        assessment = self.db.get(Assessment, payload.assessment_id)
+        assessment = self.db.scalar(
+            select(Assessment).where(
+                Assessment.id == payload.assessment_id,
+                Assessment.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
         if assessment is None:
             raise NotFoundError("Assessment not found.")
         if assessment.status in (AssessmentStatus.COMPLETED, AssessmentStatus.CANCELLED):
@@ -306,7 +342,12 @@ class SecurityIntelligenceService:
 
         authorization: AssessmentAuthorization | None = None
         if payload.origin == FindingImportOrigin.AUTHORIZED_IMPORT:
-            authorization = self.db.get(AssessmentAuthorization, payload.authorization_id)
+            authorization = self.db.scalar(
+                select(AssessmentAuthorization).where(
+                    AssessmentAuthorization.id == payload.authorization_id,
+                    AssessmentAuthorization.workspace_id == self.workspace_id,
+                )
+            ) if self.workspace_id is not None else None
             now = datetime.now(UTC)
             if (
                 authorization is None
@@ -389,6 +430,7 @@ class SecurityIntelligenceService:
                 )
 
         batch = FindingImportBatch(
+            workspace_id=self.workspace_id,
             assessment_id=assessment.id,
             origin=payload.origin,
             source_name=payload.source_name,
@@ -426,12 +468,17 @@ class SecurityIntelligenceService:
             )
             if existing_source is None:
                 finding = Finding(
+                    workspace_id=self.workspace_id,
                     assessment_id=assessment.id,
                     target_id=assessment.target_id,
                     title=record.title,
                     category=record.category,
                     severity=record.severity,
                     affected_component=record.affected_component,
+                    check_id=record.check_id,
+                    check_version=record.check_version,
+                    affected_url=record.affected_url,
+                    observed_at=record.observed_at,
                     description=record.description,
                     remediation_guidance=record.remediation_guidance,
                     created_by=actor.id,
@@ -450,12 +497,18 @@ class SecurityIntelligenceService:
                 self.db.flush()
                 batch.created_count += 1
             else:
-                finding = self.db.get(Finding, existing_source.finding_id)
+                finding = self.db.scalar(
+                    select(Finding).where(
+                        Finding.id == existing_source.finding_id,
+                        Finding.workspace_id == self.workspace_id,
+                    )
+                ) if self.workspace_id is not None else None
                 if finding is None:
                     raise ConflictError("A finding source references a missing finding.")
                 batch.linked_count += 1
 
             source = FindingSource(
+                workspace_id=self.workspace_id,
                 finding_id=finding.id,
                 assessment_id=assessment.id,
                 batch_id=batch.id,
@@ -505,12 +558,17 @@ class SecurityIntelligenceService:
                 )
                 self.db.add(
                     FindingEvidence(
+                        workspace_id=self.workspace_id,
                         finding_id=finding.id,
                         evidence_reference=evidence_record.evidence_reference,
                         evidence_type=evidence_record.evidence_type,
                         description=evidence_record.description,
                         provenance=payload.source_name,
                         origin=evidence_origin,
+                        check_id=evidence_record.check_id,
+                        check_version=evidence_record.check_version,
+                        affected_url=evidence_record.affected_url,
+                        observed_at=evidence_record.observed_at,
                         execution_mode=(
                             "authorized_architecture"
                             if payload.origin == FindingImportOrigin.AUTHORIZED_IMPORT
@@ -550,13 +608,24 @@ class SecurityIntelligenceService:
         return batch
 
     def get_import_batch(self, batch_id: UUID) -> FindingImportBatch:
-        item = self.db.get(FindingImportBatch, batch_id)
+        item = self.db.scalar(
+            select(FindingImportBatch).where(
+                FindingImportBatch.id == batch_id,
+                FindingImportBatch.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
         if item is None:
             raise NotFoundError("Finding import batch not found.")
         return item
 
     def list_sources(self, finding_id: UUID) -> list[FindingSource]:
-        if self.db.get(Finding, finding_id) is None:
+        finding = self.db.scalar(
+            select(Finding).where(
+                Finding.id == finding_id,
+                Finding.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
+        if finding is None:
             raise NotFoundError("Finding not found.")
         return list(
             self.db.scalars(
@@ -577,6 +646,7 @@ class SecurityIntelligenceService:
     ) -> FindingScoreAssessment:
         canonical, score, severity = calculate_cvss31_base_score(vector)
         item = FindingScoreAssessment(
+            workspace_id=self.workspace_id,
             finding_id=finding_id,
             vector=canonical,
             cvss_version="3.1",
@@ -594,7 +664,12 @@ class SecurityIntelligenceService:
     def create_score(
         self, finding_id: UUID, payload: FindingScoreCreate, actor: User
     ) -> FindingScoreAssessment:
-        finding = self.db.get(Finding, finding_id)
+        finding = self.db.scalar(
+            select(Finding).where(
+                Finding.id == finding_id,
+                Finding.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
         if finding is None:
             raise NotFoundError("Finding not found.")
         if payload.confidence == FindingConfidence.CONFIRMED and actor.role != UserRole.ADMIN:
@@ -648,12 +723,21 @@ class SecurityIntelligenceService:
         return item
 
     def list_scores(self, finding_id: UUID) -> list[FindingScoreAssessment]:
-        if self.db.get(Finding, finding_id) is None:
+        finding = self.db.scalar(
+            select(Finding).where(
+                Finding.id == finding_id,
+                Finding.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
+        if finding is None:
             raise NotFoundError("Finding not found.")
         return list(
             self.db.scalars(
                 select(FindingScoreAssessment)
-                .where(FindingScoreAssessment.finding_id == finding_id)
+                .where(
+                    FindingScoreAssessment.finding_id == finding_id,
+                    FindingScoreAssessment.workspace_id == self.workspace_id,
+                )
                 .order_by(FindingScoreAssessment.created_at.desc())
             ).all()
         )
@@ -661,7 +745,12 @@ class SecurityIntelligenceService:
     def create_intelligence_run(self, finding_id: UUID, actor: User) -> FindingIntelligenceRun:
         if self.provider is None:
             raise ServiceUnavailableError("No production advisory provider is configured.")
-        finding = self.db.get(Finding, finding_id)
+        finding = self.db.scalar(
+            select(Finding).where(
+                Finding.id == finding_id,
+                Finding.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
         if finding is None:
             raise NotFoundError("Finding not found.")
         safe_input = {
@@ -677,6 +766,7 @@ class SecurityIntelligenceService:
             remediation=safe_input["remediation_guidance"],
         )
         run = FindingIntelligenceRun(
+            workspace_id=finding.workspace_id,
             finding_id=finding_id,
             provider=self.provider.name,
             status=IntelligenceRunStatus.COMPLETED,
@@ -698,19 +788,306 @@ class SecurityIntelligenceService:
         self.db.refresh(run)
         return run
 
+    def create_gemini_assistance(self, finding_id: UUID, actor: User) -> FindingIntelligenceRun:
+        if self.gemini is None:
+            raise ServiceUnavailableError("Gemini assistance is unavailable.")
+        finding = self.db.scalar(
+            select(Finding).where(
+                Finding.id == finding_id,
+                Finding.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
+        if finding is None:
+            raise NotFoundError("Finding not found.")
+        assessment = self.db.scalar(
+            select(Assessment).where(
+                Assessment.id == finding.assessment_id,
+                Assessment.workspace_id == finding.workspace_id,
+            )
+        )
+        if assessment is None:
+            raise NotFoundError("Assessment not found.")
+        evidence = list(
+            self.db.scalars(
+                select(FindingEvidence)
+                .where(
+                    FindingEvidence.finding_id == finding_id,
+                    FindingEvidence.workspace_id == finding.workspace_id,
+                )
+                .order_by(FindingEvidence.created_at)
+                .limit(10)
+            ).all()
+        )
+        score = self.db.scalar(
+            select(FindingScoreAssessment)
+            .where(
+                FindingScoreAssessment.finding_id == finding_id,
+                FindingScoreAssessment.workspace_id == finding.workspace_id,
+            )
+            .order_by(FindingScoreAssessment.created_at.desc())
+            .limit(1)
+        )
+        source_data = {
+            "workspace_id": str(finding.workspace_id),
+            "finding": {
+                "title": sanitize_string(finding.title, max_length=200),
+                "category": sanitize_string(finding.category, max_length=100),
+                "affected_component": sanitize_string(finding.affected_component, max_length=255),
+                "severity": finding.severity.value,
+                "description": sanitize_string(finding.description, max_length=2000),
+                "remediation_guidance": sanitize_string(
+                    finding.remediation_guidance, max_length=2000
+                ),
+                "risk_score": float(finding.risk_score) if finding.risk_score is not None else None,
+            },
+            "cvss": (
+                {
+                    "version": score.cvss_version,
+                    "vector": score.vector,
+                    "score": score.cvss_score,
+                    "severity": score.cvss_severity,
+                    "confidence": score.confidence.value,
+                }
+                if score is not None
+                else None
+            ),
+            "assessment": (
+                {
+                    "name": sanitize_string(assessment.name, max_length=150),
+                    "type": assessment.assessment_type.value,
+                    "status": assessment.status.value,
+                }
+                if assessment is not None
+                else None
+            ),
+            "verified_evidence": [
+                {
+                    "reference": sanitize_string(
+                        item.evidence_reference,
+                        max_length=64,
+                    ),
+                    "type": item.evidence_type.value,
+                    "description": sanitize_string(item.description, max_length=500),
+                }
+                for item in evidence
+            ],
+        }
+        encoded = json.dumps(source_data, sort_keys=True, separators=(",", ":"))
+        fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+        try:
+            result = self.gemini.generate(source_data)
+            provider_name = self.gemini.name
+        except GeminiServiceError:
+            if self.provider is None:
+                raise
+            local = self.provider.analyze(
+                category=sanitize_string(finding.category, max_length=100),
+                severity=finding.severity.value,
+                remediation=sanitize_string(finding.remediation_guidance, max_length=2000),
+            )
+            result = {
+                "provider": self.provider.name,
+                "status": "completed",
+                "is_advisory": True,
+                "source_records": source_data,
+                "explanation_notice": (
+                    "Deterministic local fallback; no external provider was used."
+                ),
+                **local,
+            }
+            provider_name = self.provider.name
+        run = FindingIntelligenceRun(
+            workspace_id=finding.workspace_id,
+            finding_id=finding_id,
+            provider=provider_name,
+            status=IntelligenceRunStatus.COMPLETED,
+            input_fingerprint=fingerprint,
+            result=result,
+            is_advisory=True,
+        )
+        self.db.add(run)
+        self.db.flush()
+        self._audit(
+            event_type="finding.gemini_assistance_created",
+            resource_type="finding_intelligence_run",
+            resource_id=str(run.id),
+            action="analyze",
+            outcome=AuditOutcome.SUCCESS,
+            actor=actor,
+            metadata={"finding_id": str(finding_id), "provider": provider_name},
+        )
+        self.db.refresh(run)
+        return run
+
+    def create_gemini_assessment_summary(
+        self, assessment_id: UUID, actor: User
+    ) -> dict[str, object]:
+        if self.gemini is None:
+            raise ServiceUnavailableError("Gemini assessment summaries are unavailable.")
+        assessment = self.db.scalar(
+            select(Assessment).where(
+                Assessment.id == assessment_id,
+                Assessment.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
+        if assessment is None:
+            raise NotFoundError("Assessment not found.")
+        finding_count = self.db.scalar(
+            select(func.count()).select_from(Finding).where(
+                Finding.assessment_id == assessment_id,
+                Finding.workspace_id == self.workspace_id,
+            )
+        ) or 0
+        if finding_count > 50:
+            raise ConflictError(
+                "Gemini assessment summaries support up to 50 findings; "
+                "use finding-level assistance."
+            )
+        findings = list(
+            self.db.scalars(
+                select(Finding)
+                .where(
+                    Finding.assessment_id == assessment_id,
+                    Finding.workspace_id == self.workspace_id,
+                )
+                .order_by(Finding.created_at)
+            ).all()
+        )
+        scores_by_finding: dict[UUID, FindingScoreAssessment] = {}
+        if findings:
+            scores = self.db.scalars(
+                select(FindingScoreAssessment)
+                .where(
+                    FindingScoreAssessment.finding_id.in_([item.id for item in findings]),
+                    FindingScoreAssessment.workspace_id == self.workspace_id,
+                )
+                .order_by(FindingScoreAssessment.created_at)
+            ).all()
+            scores_by_finding = {score.finding_id: score for score in scores}
+        source_data = {
+            "workspace_id": str(assessment.workspace_id),
+            "assessment": {
+                "name": sanitize_string(assessment.name, max_length=150),
+                "type": assessment.assessment_type.value,
+                "status": assessment.status.value,
+                "description": sanitize_string(assessment.description or "", max_length=1000),
+            },
+            "finding_count": finding_count,
+            "findings": [
+                {
+                    "title": sanitize_string(item.title, max_length=200),
+                    "category": sanitize_string(item.category, max_length=100),
+                    "severity": item.severity.value,
+                    "description": sanitize_string(item.description, max_length=1000),
+                    "remediation_guidance": sanitize_string(
+                        item.remediation_guidance, max_length=1000
+                    ),
+                    "risk_score": float(item.risk_score) if item.risk_score is not None else None,
+                    "cvss": (
+                        {
+                            "version": scores_by_finding[item.id].cvss_version,
+                            "vector": scores_by_finding[item.id].vector,
+                            "score": scores_by_finding[item.id].cvss_score,
+                            "severity": scores_by_finding[item.id].cvss_severity,
+                            "confidence": scores_by_finding[item.id].confidence.value,
+                        }
+                        if item.id in scores_by_finding
+                        else None
+                    ),
+                }
+                for item in findings
+            ],
+        }
+        try:
+            result = self.gemini.generate(source_data)
+            provider_name = self.gemini.name
+        except GeminiServiceError:
+            if self.provider is None:
+                raise
+            finding_summaries = [
+                (
+                    f"{item.severity.value} {item.category}: "
+                    f"{sanitize_string(item.title, max_length=200)}"
+                )
+                for item in findings
+            ]
+            result = {
+                "provider": self.provider.name,
+                "status": "completed",
+                "is_advisory": True,
+                "source_records": source_data,
+                "explanation_notice": (
+                    "Deterministic local fallback; no external provider was used."
+                ),
+                "summary": (
+                    f"Assessment has {finding_count} recorded finding(s): "
+                    + "; ".join(finding_summaries[:10])
+                    if finding_summaries
+                    else f"Assessment has {finding_count} recorded findings."
+                ),
+                "explanation": (
+                    "This summary is derived only from stored assessment "
+                    "and finding records."
+                ),
+                "suggested_remediation": (
+                    "Review the highest-risk findings and verify evidence "
+                    "through authorized human review."
+                ),
+                "severity_explanation": (
+                    "Severity values are copied from the source finding records."
+                ),
+                "assessment_summary": (
+                    f"Recorded assessment summary for {finding_count} finding(s)."
+                ),
+            }
+            provider_name = self.provider.name
+        response = {
+            "workspace_id": str(assessment.workspace_id),
+            "provider": provider_name,
+            "status": "completed",
+            "is_advisory": True,
+            "assessment_id": str(assessment_id),
+            "finding_count": finding_count,
+            **result,
+        }
+        self._audit(
+            event_type="assessment.gemini_summary_created",
+            resource_type="assessment",
+            resource_id=str(assessment_id),
+            action="summarize",
+            outcome=AuditOutcome.SUCCESS,
+            actor=actor,
+            metadata={"provider": provider_name, "finding_count": finding_count},
+        )
+        return response
+
     def list_intelligence_runs(self, finding_id: UUID) -> list[FindingIntelligenceRun]:
-        if self.db.get(Finding, finding_id) is None:
+        finding = self.db.scalar(
+            select(Finding).where(
+                Finding.id == finding_id,
+                Finding.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
+        if finding is None:
             raise NotFoundError("Finding not found.")
         return list(
             self.db.scalars(
                 select(FindingIntelligenceRun)
-                .where(FindingIntelligenceRun.finding_id == finding_id)
+                .where(
+                    FindingIntelligenceRun.finding_id == finding_id,
+                    FindingIntelligenceRun.workspace_id == self.workspace_id,
+                )
                 .order_by(FindingIntelligenceRun.created_at.desc())
             ).all()
         )
 
     def get_intelligence_run(self, run_id: UUID) -> FindingIntelligenceRun:
-        item = self.db.get(FindingIntelligenceRun, run_id)
+        item = self.db.scalar(
+            select(FindingIntelligenceRun).where(
+                FindingIntelligenceRun.id == run_id,
+                FindingIntelligenceRun.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
         if item is None:
             raise NotFoundError("Intelligence run not found.")
         return item
@@ -718,13 +1095,25 @@ class SecurityIntelligenceService:
     def create_review_item(
         self, finding_id: UUID, payload: ReviewItemCreate, actor: User
     ) -> FindingReviewItem:
-        if self.db.get(Finding, finding_id) is None:
+        finding = self.db.scalar(
+            select(Finding).where(
+                Finding.id == finding_id,
+                Finding.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
+        if finding is None:
             raise NotFoundError("Finding not found.")
         if payload.intelligence_run_id is not None:
-            run = self.db.get(FindingIntelligenceRun, payload.intelligence_run_id)
+            run = self.db.scalar(
+                select(FindingIntelligenceRun).where(
+                    FindingIntelligenceRun.id == payload.intelligence_run_id,
+                    FindingIntelligenceRun.workspace_id == self.workspace_id,
+                )
+            ) if self.workspace_id is not None else None
             if run is None or run.finding_id != finding_id:
                 raise NotFoundError("Advisory run not found for this finding.")
         item = FindingReviewItem(
+            workspace_id=finding.workspace_id,
             finding_id=finding_id,
             intelligence_run_id=payload.intelligence_run_id,
             recommendation_type=payload.recommendation_type,
@@ -752,10 +1141,14 @@ class SecurityIntelligenceService:
     def list_review_items(
         self, *, status_filter: ReviewItemStatus | None, limit: int, offset: int
     ) -> tuple[list[FindingReviewItem], int]:
-        stmt = select(FindingReviewItem)
+        stmt = select(FindingReviewItem).where(
+            FindingReviewItem.workspace_id == self.workspace_id
+        )
         if status_filter is not None:
             stmt = stmt.where(FindingReviewItem.status == status_filter)
-        total_stmt = select(func.count()).select_from(FindingReviewItem)
+        total_stmt = select(func.count()).select_from(FindingReviewItem).where(
+            FindingReviewItem.workspace_id == self.workspace_id
+        )
         if status_filter is not None:
             total_stmt = total_stmt.where(FindingReviewItem.status == status_filter)
         total = int(self.db.scalar(total_stmt) or 0)
@@ -767,7 +1160,12 @@ class SecurityIntelligenceService:
         return items, total
 
     def get_review_item(self, item_id: UUID) -> FindingReviewItem:
-        item = self.db.get(FindingReviewItem, item_id)
+        item = self.db.scalar(
+            select(FindingReviewItem).where(
+                FindingReviewItem.id == item_id,
+                FindingReviewItem.workspace_id == self.workspace_id,
+            )
+        ) if self.workspace_id is not None else None
         if item is None:
             raise NotFoundError("Review item not found.")
         return item

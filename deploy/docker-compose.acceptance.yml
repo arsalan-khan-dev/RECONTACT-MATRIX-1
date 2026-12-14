@@ -41,7 +41,7 @@ services:
       dockerfile: Dockerfile
     profiles: ["acceptance"]
     environment:
-      APP_ENV: "test"
+      APP_ENV: "acceptance"
       TEST_DATABASE_NAME: "${TEST_DATABASE_NAME:?Set TEST_DATABASE_NAME}"
       DATABASE_URL: "${ACCEPTANCE_DATABASE_URL:?Set ACCEPTANCE_DATABASE_URL}"
       JWT_SECRET_KEY: "${ACCEPTANCE_JWT_SECRET_KEY:?Set ACCEPTANCE_JWT_SECRET_KEY}"
@@ -58,9 +58,11 @@ services:
     volumes:
       - ../backend/app:/app/app:ro
       - ../backend/alembic:/app/alembic:ro
+      - ../deploy:/deploy:ro
       - acceptance_reports:/app/storage/reports
     networks:
       - acceptance_internal
+      - acceptance_edge
       - rtm_devrun_internal
     depends_on:
       acceptance-redis:
@@ -90,7 +92,7 @@ services:
     profiles: ["acceptance"]
     init: true
     environment:
-      APP_ENV: "test"
+      APP_ENV: "acceptance"
       TEST_DATABASE_NAME: "${TEST_DATABASE_NAME:?Set TEST_DATABASE_NAME}"
       DATABASE_URL: "${ACCEPTANCE_DATABASE_URL:?Set ACCEPTANCE_DATABASE_URL}"
       JWT_SECRET_KEY: "${ACCEPTANCE_JWT_SECRET_KEY:?Set ACCEPTANCE_JWT_SECRET_KEY}"
@@ -188,9 +190,8 @@ networks:
   acceptance_internal:
     internal: true
   acceptance_edge:
-    internal: true
   rtm_devrun_internal:
-    name: rtm-devrun_recontact_internal
+    name: "${RTM_DEV_NETWORK:-recontact-matrix_recontact_internal}"
     external: true
 
 volumes:

@@ -10,6 +10,7 @@ from app.core.config import Settings, get_settings
 from app.core.correlation import correlation_id_middleware
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
+from app.services.gemini_service import GeminiService
 
 
 def create_app(settings_override: Settings | None = None) -> FastAPI:
@@ -25,13 +26,15 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         redoc_url="/redoc" if settings.APP_ENV != "production" else None,
     )
     app.state.settings = settings
+    app.state.gemini_service = GeminiService(settings)
+    app.dependency_overrides[get_settings] = lambda: settings
 
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.CORS_ORIGINS,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID", "X-Workspace-ID"],
     )
 
     app.middleware("http")(correlation_id_middleware)

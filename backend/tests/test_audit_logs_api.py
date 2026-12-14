@@ -57,7 +57,10 @@ def test_audit_logs_api_rbac_filtering_and_read_only(
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert r_admin.status_code == 200
-    assert any(item["event_type"] == "auth.access_denied" for item in r_admin.json()["items"])
+    assert any(
+        item["event_type"] == "auth.workspace_access_denied"
+        for item in r_admin.json()["items"]
+    )
 
     # No POST/DELETE mutation routes exist on /audit-logs
     assert (

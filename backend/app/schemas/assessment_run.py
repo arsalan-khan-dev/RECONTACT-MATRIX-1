@@ -112,6 +112,20 @@ class AssessmentRunCancellationRequest(BaseModel):
         return cleaned
 
 
+class AssessmentRunStaleRecoveryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=10, max_length=1000)
+
+    @field_validator("reason")
+    @classmethod
+    def sanitize_reason(cls, value: str) -> str:
+        cleaned = sanitize_string(value.strip(), max_length=1000)
+        if len(cleaned) < 10:
+            raise ValueError("reason must contain at least 10 characters.")
+        return cleaned
+
+
 class RunDispatchRead(BaseModel):
     id: UUID
     run_id: UUID

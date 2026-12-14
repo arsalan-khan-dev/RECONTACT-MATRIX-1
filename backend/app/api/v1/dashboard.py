@@ -6,7 +6,11 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import require_roles
+from app.api.deps import (
+    ActiveWorkspaceContext,
+    get_active_workspace,
+    require_workspace_roles,
+)
 from app.db.session import get_db
 from app.models.security_intelligence import FindingScoreAssessment
 from app.models.user import User, UserRole
@@ -29,7 +33,8 @@ _READ_ROLES = (UserRole.ADMIN, UserRole.ANALYST, UserRole.VIEWER)
 
 @router.get("/summary", response_model=DashboardSummaryRead)
 def dashboard_summary(
-    _actor: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _actor: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
     db: Annotated[Session, Depends(get_db)],
     date_from: Annotated[str | None, Query()] = None,
     date_to: Annotated[str | None, Query()] = None,
@@ -51,17 +56,22 @@ def dashboard_summary(
         "origin": origin,
     }
     filters = DashboardFilters.model_validate(payload)
-    return DashboardService(db).summary(filters)
+    return DashboardService(db, workspace_id=workspace.workspace_id).summary(filters)
 
 
 @router.get("/recent-assessments", response_model=PaginatedRecentAssessments)
 def recent_assessments(
-    _actor: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _actor: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
     db: Annotated[Session, Depends(get_db)],
     limit: Annotated[int, Query(ge=1, le=100)] = 10,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> PaginatedRecentAssessments:
-    rows, total = DashboardRepository(db).recent_assessments(limit, offset)
+    rows, total = DashboardRepository(db).recent_assessments(
+        limit,
+        offset,
+        workspace_id=workspace.workspace_id,
+    )
     return PaginatedRecentAssessments(
         items=[
             {
@@ -84,12 +94,17 @@ def recent_assessments(
 
 @router.get("/recent-findings", response_model=PaginatedRecentFindings)
 def recent_findings(
-    _actor: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _actor: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
     db: Annotated[Session, Depends(get_db)],
     limit: Annotated[int, Query(ge=1, le=100)] = 10,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> PaginatedRecentFindings:
-    rows, total = DashboardRepository(db).recent_findings(limit, offset)
+    rows, total = DashboardRepository(db).recent_findings(
+        limit,
+        offset,
+        workspace_id=workspace.workspace_id,
+    )
     items: list[RecentFindingRead] = []
     for row in rows:
         score = db.scalar(
@@ -118,10 +133,11 @@ def recent_findings(
 
 @router.get("/remediation-progress", response_model=RemediationProgressRead)
 def remediation_progress(
-    _actor: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _actor: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
     db: Annotated[Session, Depends(get_db)],
 ) -> RemediationProgressRead:
-    summary = DashboardService(db).summary(DashboardFilters())
+    summary = DashboardService(db, workspace_id=workspace.workspace_id).summary(DashboardFilters())
     progress = summary.remediation_progress
     total = summary.total_findings
     resolved = progress.remediated + progress.false_positive + progress.accepted_risk
@@ -137,7 +153,8 @@ def remediation_progress(
 
 @router.get("/trends", response_model=DashboardTrendsRead)
 def dashboard_trends(
-    _actor: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _actor: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
     db: Annotated[Session, Depends(get_db)],
     granularity: Annotated[str, Query(pattern="^(day|week|month)$")] = "month",
     date_from: Annotated[str | None, Query()] = None,
@@ -148,6 +165,7 @@ def dashboard_trends(
         granularity=granularity,
         date_from=filters.date_from,
         date_to=filters.date_to,
+        workspace_id=workspace.workspace_id,
     )
     items = [TrendPointRead.model_validate(row) for row in rows]
     return DashboardTrendsRead(granularity=granularity, items=items)

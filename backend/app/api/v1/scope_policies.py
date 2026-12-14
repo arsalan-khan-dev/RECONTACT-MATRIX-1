@@ -6,7 +6,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_audit_service, require_roles
+from app.api.deps import (
+    ActiveWorkspaceContext,
+    get_active_workspace,
+    get_workspace_audit_service,
+    require_workspace_roles,
+)
 from app.db.session import get_db
 from app.models.user import User, UserRole
 from app.schemas.scope_policy import (
@@ -28,15 +33,20 @@ _WRITE_ROLES = (UserRole.ADMIN, UserRole.ANALYST)
 
 def _get_scope_policy_service(
     db: Annotated[Session, Depends(get_db)],
-    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    audit_service: Annotated[AuditService, Depends(get_workspace_audit_service)],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
 ) -> ScopePolicyService:
-    return ScopePolicyService(db=db, audit_service=audit_service)
+    return ScopePolicyService(
+        db=db,
+        audit_service=audit_service,
+        workspace_id=workspace.workspace_id,
+    )
 
 
 @router.get("/targets/{target_id}/scope-policies", response_model=list[ScopePolicyRead])
 def list_target_scope_policies(
     target_id: UUID,
-    _user: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _user: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[ScopePolicyService, Depends(_get_scope_policy_service)],
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -54,7 +64,7 @@ def list_target_scope_policies(
 def create_scope_policy_draft(
     target_id: UUID,
     payload: ScopePolicyCreate,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[ScopePolicyService, Depends(_get_scope_policy_service)],
 ) -> ScopePolicyRead:
     """Create a new pending_review/draft scope policy version."""
@@ -65,7 +75,7 @@ def create_scope_policy_draft(
 @router.get("/scope-policies/{policy_id}", response_model=ScopePolicyRead)
 def get_scope_policy(
     policy_id: UUID,
-    _user: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _user: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[ScopePolicyService, Depends(_get_scope_policy_service)],
 ) -> ScopePolicyRead:
     """Retrieve a specific scope policy version."""
@@ -76,7 +86,7 @@ def get_scope_policy(
 def update_scope_policy_draft(
     policy_id: UUID,
     payload: ScopePolicyUpdate,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[ScopePolicyService, Depends(_get_scope_policy_service)],
 ) -> ScopePolicyRead:
     """Update a draft scope policy while pending review."""
@@ -88,7 +98,7 @@ def update_scope_policy_draft(
 def review_scope_policy(
     policy_id: UUID,
     payload: ScopePolicyReviewRequest,
-    admin: Annotated[User, Depends(require_roles(UserRole.ADMIN))],
+    admin: Annotated[User, Depends(require_workspace_roles(UserRole.ADMIN))],
     service: Annotated[ScopePolicyService, Depends(_get_scope_policy_service)],
 ) -> ScopePolicyRead:
     """Admin-only review to approve (and optionally activate) or reject a draft."""
@@ -100,7 +110,7 @@ def review_scope_policy(
 def revoke_scope_policy(
     policy_id: UUID,
     payload: ScopePolicyRevokeRequest,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[ScopePolicyService, Depends(_get_scope_policy_service)],
 ) -> ScopePolicyRead:
     """Immediately revoke authorization and disable the scope policy."""
@@ -111,7 +121,7 @@ def revoke_scope_policy(
 @router.post("/scope-policies/{policy_id}/disable", response_model=ScopePolicyRead)
 def disable_scope_policy(
     policy_id: UUID,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[ScopePolicyService, Depends(_get_scope_policy_service)],
     payload: ScopePolicyDisableRequest | None = None,
 ) -> ScopePolicyRead:

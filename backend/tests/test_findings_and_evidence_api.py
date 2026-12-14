@@ -1,5 +1,7 @@
 """PostgreSQL API, RBAC, lifecycle, evidence, and risk-summary tests for Findings."""
 
+from uuid import UUID
+
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,6 +13,7 @@ from app.models import (
     AuditLog,
     AuditOutcome,
     EvidenceType,
+    Finding,
     UserRole,
 )
 from app.services.evidence_service import compute_canonical_integrity_hash
@@ -161,6 +164,9 @@ def test_finding_crud_filtering_and_terminal_assessment_guard(
     )
     assert create_1.status_code == 201, create_1.text
     f1 = create_1.json()
+    persisted_finding = pg_session.get(Finding, UUID(f1["id"]))
+    assert persisted_finding is not None
+    assert persisted_finding.workspace_id == assessment.workspace_id
     assert f1["status"] == "open"
     assert "secret-token-123" not in f1["description"]
     assert "[REDACTED]" in f1["description"]

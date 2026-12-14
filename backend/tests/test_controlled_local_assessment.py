@@ -2,7 +2,7 @@
 
 import json
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -11,16 +11,23 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError
+from app.fixtures.controlled_app import OPENAPI_FIXTURE
 from app.models import (
     Assessment,
     AssessmentAuthorization,
+    AssessmentRun,
+    AssessmentRunStatus,
     AssessmentStatus,
     AssessmentType,
+    AuditLog,
+    AuditOutcome,
     AuthorizationStatus,
     Finding,
     FindingEvidence,
+    FindingSource,
     OwnershipVerificationStatus,
     RunDispatchOutbox,
+    RunEvent,
     ScopeAuthorizationStatus,
     ScopePolicy,
     ScopePolicyStatus,
@@ -31,6 +38,7 @@ from app.models import (
 )
 from app.models.user import User
 from app.services.assessment_adapters import (
+    LOCAL_ADAPTER,
     LOCAL_FIXTURE_ID,
     LOCAL_FIXTURE_PATHS,
     LOCAL_FIXTURE_SCOPE_IDENTIFIER,
@@ -56,7 +64,23 @@ def _mock_fixture_transport(
     document = openapi_document or {
         "openapi": "3.1.0",
         "info": {"title": "Mock fixture", "version": "1"},
-        "paths": {"/health": {"get": {"responses": {"200": {"description": "ok"}}}}},
+        "security": [{"FixtureBearer": []}],
+        "components": {
+            "securitySchemes": {
+                "FixtureBearer": {"type": "http", "scheme": "bearer"},
+            }
+        },
+        "paths": {
+            "/health": {
+                "get": {
+                    "responses": {
+                        "200": {"description": "ok"},
+                        "401": {"description": "not authenticated"},
+                        "403": {"description": "not authorized"},
+                    }
+                }
+            }
+        },
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -91,7 +115,8 @@ def test_controlled_local_adapter_is_bounded_and_reports_fixture_provenance() ->
             "allow": "GET, HEAD, OPTIONS",
             "x-content-type-options": "nosniff",
             "referrer-policy": "strict-origin-when-cross-origin",
-        }
+        },
+        openapi_document=OPENAPI_FIXTURE,
     )
     validated_paths: list[str] = []
     result = ControlledLocalAdapter(transport=transport).execute(
@@ -112,8 +137,43 @@ def test_controlled_local_adapter_is_bounded_and_reports_fixture_provenance() ->
     assert checks["tls_certificate"]["status"] == "not_assessed"
     assert checks["hsts"]["status"] == "not_applicable"
     assert checks["openapi"]["valid"] is True
+    assert checks["endpoint_inventory"][0]["method"] == "get"
+    assert checks["authentication_metadata"]["status"] == "present"
+    assert checks["authentication_metadata"]["protected_operation_count"] == 1
+    assert checks["access_control_metadata"]["status"] == "documented"
     assert checks["safe_http_methods"]["methods_executed"] == ["GET"]
-    assert len(result["observations"]) == 3
+    observation_ids = {
+        item["finding_type"]
+        for item in result["observations"]
+    }
+    assert len(result["observations"]) == 6
+    assert "web.security_headers.missing" in observation_ids
+    assert "rest.openapi.operation_security_unapplied" in observation_ids
+    assert all(
+        item["check_id"] and item["check_version"] and item["observed_at"]
+        for item in result["observations"]
+        if item.get("check_id")
+    )
+
+
+def test_dispatched_controlled_local_adapter_uses_only_two_fixed_gets(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport, requests = _mock_fixture_transport()
+    monkeypatch.setattr(LOCAL_ADAPTER, "_transport", transport)
+    validated_paths: list[str] = []
+
+    result = LOCAL_ADAPTER.execute(
+        fixture_id=LOCAL_FIXTURE_ID,
+        validate_scope=validated_paths.append,
+        is_cancelled=lambda: False,
+    )
+
+    assert [request.method for request in requests] == ["GET", "GET"]
+    assert [request.url.path for request in requests] == list(LOCAL_FIXTURE_PATHS)
+    assert validated_paths == list(LOCAL_FIXTURE_PATHS)
+    assert result["request_count"] == 2
+    assert "browser_crawl" not in result
 
 
 def test_controlled_local_adapter_rejects_redirects_without_following_them() -> None:
@@ -181,6 +241,65 @@ def test_controlled_local_adapter_revalidates_scope_and_honors_cancellation() ->
             is_cancelled=lambda: True,
         )
     assert requests == []
+
+
+def test_controlled_local_adapter_reports_auth_and_access_metadata_without_replay() -> None:
+    document = {
+        "openapi": "3.1.0",
+        "info": {"title": "Metadata-only API", "version": "1"},
+        "paths": {
+            "/private/{recordId}": {
+                "get": {
+                    "parameters": [
+                        {
+                            "name": "recordId",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "string"},
+                        }
+                    ],
+                    "responses": {
+                        "200": {
+                            "description": "response",
+                            "content": {
+                                "application/json": {
+                                    "schema": {
+                                        "type": "object",
+                                        "properties": {"id": {"type": "string"}},
+                                    }
+                                }
+                            },
+                        }
+                    },
+                }
+            }
+        },
+    }
+    transport, requests = _mock_fixture_transport(openapi_document=document)
+    result = ControlledLocalAdapter(transport=transport).execute(
+        fixture_id=LOCAL_FIXTURE_ID,
+        validate_scope=lambda _path: None,
+        is_cancelled=lambda: False,
+    )
+    checks = result["checks"]
+    assert checks["authentication_metadata"]["status"] == "not_declared"
+    assert checks["access_control_metadata"]["status"] == "not_documented"
+    endpoint = checks["endpoint_inventory"][0]
+    assert endpoint["path"] == "/private/{recordId}"
+    assert endpoint["parameters"][0]["schema"] == {"type": "string"}
+    assert endpoint["response_schemas"][0]["schema"]["properties"]["id"] == {
+        "type": "string"
+    }
+    observation_types = {item["finding_type"] for item in result["observations"]}
+    assert "api_auth_metadata_missing" in observation_types
+    assert "api_access_control_metadata_missing" in observation_types
+    assert all(
+        item["metadata_only"]
+        for item in result["observations"]
+        if item["evidence_kind"] == "openapi_metadata"
+    )
+    assert [request.url.path for request in requests] == list(LOCAL_FIXTURE_PATHS)
+    assert all(request.method == "GET" for request in requests)
 
 
 def test_local_dispatch_payload_rejects_arbitrary_destinations() -> None:
@@ -251,6 +370,8 @@ def _seed_controlled_local_assessment(
         purpose="Controlled-local fixture verification only",
         valid_from=datetime.now(UTC) - timedelta(minutes=5),
         valid_until=datetime.now(UTC) + timedelta(days=2),
+        authorized_hostnames=["controlled-fixture"],
+        evidence_metadata={"type": "local_fixture_consent"},
         status=AuthorizationStatus.APPROVED,
         ownership_verification_status=OwnershipVerificationStatus.VERIFIED,
         created_by=analyst.id,
@@ -262,13 +383,45 @@ def _seed_controlled_local_assessment(
     return analyst, analyst_token, admin, admin_token, assessment
 
 
+def test_controlled_local_run_rejects_non_fixture_authorization(
+    pg_client: TestClient,
+    pg_session: Session,
+) -> None:
+    analyst, analyst_token, _admin, _admin_token, assessment = _seed_controlled_local_assessment(
+        pg_session
+    )
+    authorization = pg_session.scalar(
+        select(AssessmentAuthorization).where(
+            AssessmentAuthorization.assessment_id == assessment.id
+        )
+    )
+    assert authorization is not None
+    authorization.evidence_metadata = {"type": "authorization_letter"}
+    pg_session.flush()
+
+    response = pg_client.post(
+        f"/api/v1/assessments/{assessment.id}/runs",
+        json={
+            "execution_mode": "controlled_local",
+            "local_fixture_id": LOCAL_FIXTURE_ID,
+        },
+        headers={"Authorization": f"Bearer {analyst_token}"},
+    )
+    assert response.status_code == 409, response.text
+    assert response.json()["error"]["code"] == "scope_authorization_denied"
+
+
 def test_controlled_local_run_approval_dispatch_findings_and_snapshot(
     pg_client: TestClient,
     pg_session: Session,
 ) -> None:
-    analyst, analyst_token, admin, admin_token, assessment = _seed_controlled_local_assessment(
-        pg_session
-    )
+    (
+        _analyst,
+        analyst_token,
+        admin,
+        admin_token,
+        assessment,
+    ) = _seed_controlled_local_assessment(pg_session)
 
     created = pg_client.post(
         f"/api/v1/assessments/{assessment.id}/runs",
@@ -329,17 +482,65 @@ def test_controlled_local_run_approval_dispatch_findings_and_snapshot(
             "allow": "GET, HEAD, OPTIONS",
             "x-content-type-options": "nosniff",
             "referrer-policy": "strict-origin-when-cross-origin",
-        }
+        },
+        openapi_document=OPENAPI_FIXTURE,
     )
+
+    class FixtureBrowserCrawler:
+        def execute(self, *, validate_scope, is_cancelled):
+            assert not is_cancelled()
+            pages = ["/web/config", "/api/openapi.json"]
+            for path in pages:
+                validate_scope(path)
+            return {
+                "provenance": "controlled_local_fixture",
+                "start_path": pages[0],
+                "pages": [{"path": path, "title": None, "status": 200} for path in pages],
+                "request_count": 2,
+                "page_limit": 2,
+                "request_limit": 2,
+                "depth_limit": 1,
+                "redirects_followed": 0,
+                "external_links_followed": 0,
+                "observations": [
+                    {
+                        "source_record_id": "browser-fixture-page",
+                        "title": "Controlled-local browser inventory: /web/config",
+                        "description": "Informational inventory from the local fixture.",
+                        "severity": "info",
+                        "category": "security_configuration",
+                        "affected_component": "/web/config",
+                        "confidence": "tentative",
+                        "confidence_basis": "Visited by the local-fixture browser.",
+                        "evidence_reference": "controlled-browser-fixture-page",
+                        "evidence_description": "The browser received HTTP 200 for /web/config.",
+                        "remediation_guidance": "No remediation is implied by this record.",
+                    }
+                ],
+            }
+
     summary = execute_controlled_local_run(
         pg_session,
         outbox.payload,
-        adapter=ControlledLocalAdapter(transport=transport),
+        adapter=ControlledLocalAdapter(
+            transport=transport,
+            browser_crawler=FixtureBrowserCrawler(),
+        ),
         commit_progress=False,
     )
-    assert summary["status"] == "completed"
+    assert summary["status"] == "completed", summary
     assert summary["execution_mode"] == "controlled_local"
-    assert summary["request_count"] == 2
+    assert summary["request_count"] == 4
+    assert summary["checks"]["authentication_metadata"]["status"] == "present"
+    assert summary["checks"]["access_control_metadata"]["status"] == "documented"
+    assert any(
+        endpoint["path"] == "/records/{recordId}"
+        for endpoint in summary["checks"]["endpoint_inventory"]
+    )
+    assert [page["path"] for page in summary["browser_crawl"]["pages"]] == [
+        "/web/config",
+        "/api/openapi.json",
+    ]
     assert {request.url.host for request in requests} == {"controlled-fixture"}
 
     replay = execute_controlled_local_run(
@@ -362,16 +563,176 @@ def test_controlled_local_run_approval_dispatch_findings_and_snapshot(
             )
         ).all()
     )
-    assert len(findings) == 3
+    assert len(findings) == 7
+    assert all(item.workspace_id == assessment.workspace_id for item in findings)
     assert all(item.execution_mode == "controlled_local" for item in findings)
-    assert len(evidence) == 3
+    assert len(evidence) == 7
+    assert all(item.workspace_id == assessment.workspace_id for item in evidence)
     assert all(item.execution_mode == "controlled_local" for item in evidence)
+    sources = list(
+        pg_session.scalars(
+            select(FindingSource).where(
+                FindingSource.assessment_id == assessment.id
+            )
+        ).all()
+    )
+    assert len(sources) == len(findings)
+    assert all(item.workspace_id == assessment.workspace_id for item in sources)
+    persisted_check_ids = {item.check_id for item in findings if item.check_id}
+    assert {
+        "web.security_headers.missing",
+        "rest.openapi.operation_security_unapplied",
+    }.issubset(persisted_check_ids)
+    assert persisted_check_ids.issubset(
+        {item.check_id for item in evidence if item.check_id}
+    )
+    assert all(
+        item.check_version and item.observed_at and item.affected_url
+        for item in findings
+        if item.check_id
+    )
 
     assessment.status = AssessmentStatus.COMPLETED
     assessment.completed_at = datetime.now(UTC)
     pg_session.flush()
     snapshot = SnapshotService(pg_session).create_completed_snapshot(assessment, admin)
     assert snapshot.aggregate_payload["execution_modes"] == {"controlled_local": 1}
+    run_history = snapshot.aggregate_payload["execution_runs"][0]
+    assert run_history["api_metadata"]["authentication_metadata"]["status"] == "present"
+    assert run_history["api_metadata"]["access_control_metadata"]["status"] == "documented"
+    assert run_history["api_metadata"]["endpoint_count"] == 2
+    assert len(run_history["api_metadata"]["endpoints"]) == 2
     report = ReportService(pg_session)._build_document(assessment, snapshot, "technical")
     assert report["execution"]["runs"][0]["provenance"] == "controlled_local_fixture"
+    assert report["execution"]["runs"][0]["api_metadata"] == run_history["api_metadata"]
     assert all(item["execution_mode"] == "controlled_local" for item in report["findings"])
+
+
+def _create_stale_controlled_run(
+    pg_client: TestClient,
+    pg_session: Session,
+) -> tuple[str, str, User, Assessment]:
+    analyst, analyst_token, admin, admin_token, assessment = _seed_controlled_local_assessment(
+        pg_session
+    )
+    created = pg_client.post(
+        f"/api/v1/assessments/{assessment.id}/runs",
+        json={
+            "execution_mode": "controlled_local",
+            "local_fixture_id": LOCAL_FIXTURE_ID,
+        },
+        headers={"Authorization": f"Bearer {analyst_token}"},
+    )
+    assert created.status_code == 201, created.text
+    run_id = created.json()["id"]
+    run = pg_session.get(AssessmentRun, UUID(run_id))
+    assert run is not None
+    run.status = AssessmentRunStatus.RUNNING
+    run.started_at = datetime.now(UTC) - timedelta(minutes=5)
+    run.deadline_at = datetime.now(UTC) - timedelta(minutes=4)
+    pg_session.flush()
+    return run_id, admin_token, admin, assessment
+
+
+class _IdleWorkerInspector:
+    def active(self) -> dict[str, list[dict[str, object]]]:
+        return {"controlled-local-test-worker": []}
+
+    def reserved(self) -> dict[str, list[dict[str, object]]]:
+        return {"controlled-local-test-worker": []}
+
+    def scheduled(self) -> dict[str, list[dict[str, object]]]:
+        return {"controlled-local-test-worker": []}
+
+
+def test_admin_recovers_expired_inactive_controlled_local_run_with_audit(
+    pg_client: TestClient,
+    pg_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.v1 import assessment_runs as assessment_runs_api
+
+    run_id, admin_token, admin, _assessment = _create_stale_controlled_run(
+        pg_client, pg_session
+    )
+    monkeypatch.setattr(
+        assessment_runs_api.celery_app.control,
+        "inspect",
+        lambda **_kwargs: _IdleWorkerInspector(),
+    )
+
+    recovered = pg_client.post(
+        f"/api/v1/runs/{run_id}/recover-stale",
+        json={"reason": "Worker exited after the run deadline."},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+
+    assert recovered.status_code == 200, recovered.text
+    body = recovered.json()
+    assert body["status"] == "failed"
+    assert body["failure_code"] == "worker_lost_after_deadline"
+    assert body["result_summary"]["request_count"] is None
+    assert body["result_summary"]["network_interaction"] == "unknown"
+
+    event = pg_session.scalar(
+        select(RunEvent).where(
+            RunEvent.run_id == UUID(run_id),
+            RunEvent.event_type == "run.stale_recovered",
+        )
+    )
+    assert event is not None
+    assert event.actor_id == admin.id
+    assert event.previous_status == AssessmentRunStatus.RUNNING
+    assert event.new_status == AssessmentRunStatus.FAILED
+
+    audit = pg_session.scalar(
+        select(AuditLog).where(
+            AuditLog.event_type == "run.stale_recovered",
+            AuditLog.resource_id == run_id,
+        )
+    )
+    assert audit is not None
+    assert audit.actor_id == admin.id
+    assert audit.outcome == AuditOutcome.SUCCESS
+
+
+def test_admin_stale_recovery_rejects_a_worker_task_for_the_run(
+    pg_client: TestClient,
+    pg_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.api.v1 import assessment_runs as assessment_runs_api
+
+    run_id, admin_token, _admin, _assessment = _create_stale_controlled_run(
+        pg_client, pg_session
+    )
+
+    class ActiveWorkerInspector(_IdleWorkerInspector):
+        def active(self) -> dict[str, list[dict[str, object]]]:
+            return {
+                "controlled-local-test-worker": [
+                    {
+                        "name": "controlled_local.run",
+                        "args": "[]",
+                        "kwargs": {"run_id": run_id},
+                    }
+                ]
+            }
+
+    monkeypatch.setattr(
+        assessment_runs_api.celery_app.control,
+        "inspect",
+        lambda **_kwargs: ActiveWorkerInspector(),
+    )
+
+    recovered = pg_client.post(
+        f"/api/v1/runs/{run_id}/recover-stale",
+        json={"reason": "Worker activity must prevent stale recovery."},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+
+    assert recovered.status_code == 409, recovered.text
+    assert recovered.json()["error"]["code"] == "run_worker_active"
+    run = pg_session.get(AssessmentRun, UUID(run_id))
+    assert run is not None
+    assert run.status == AssessmentRunStatus.RUNNING

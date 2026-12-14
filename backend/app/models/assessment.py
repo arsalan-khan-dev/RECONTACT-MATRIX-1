@@ -45,6 +45,12 @@ class Assessment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Assessment governance record pinned to an authorized target and scope policy."""
 
     __tablename__ = "assessments"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
     target_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),

@@ -35,6 +35,7 @@ from app.models.finding import Finding
 from app.models.finding_evidence import FindingEvidence
 from app.models.security_intelligence import OwnershipVerificationStatus
 from app.schemas.run_dispatch import RunDispatchRequest
+from app.services.assessment_run_service import AssessmentRunService
 from app.services.authorized_config_contract import AUTHORIZED_CONFIG_ADAPTER_ID
 from app.services.authorized_config_run_executor import execute_authorized_config_run
 from app.services.run_dispatch_service import RunDispatchService
@@ -408,8 +409,8 @@ def test_approved_run_dispatch_is_transactional_and_idempotent(
     assert denied.status_code == 403
     assert pg_session.scalar(
         select(AuditLog).where(
-            AuditLog.event_type == "auth.access_denied",
-            AuditLog.resource_id == f"/api/v1/runs/{run_id}/dispatch",
+            AuditLog.event_type == "auth.workspace_access_denied",
+            AuditLog.resource_id == str(pg_session.info["acceptance_workspace_id"]),
         )
     ) is not None
 
@@ -451,6 +452,7 @@ def test_approved_run_dispatch_is_transactional_and_idempotent(
     assert run.started_at is None
     assert set(outbox.payload) == {
         "run_id",
+        "workspace_id",
         "plan_hash",
         "profile_id",
         "profile_version",
@@ -534,6 +536,148 @@ def test_synthetic_worker_persists_run_events_and_bounded_result(
     assert events[-1].payload["result_summary"] == result
 
 
+def test_synthetic_worker_honors_pause_and_resume(
+    pg_client: TestClient,
+    pg_session: Session,
+    monkeypatch,
+) -> None:
+    run_id, admin_token, plan_hash = _create_approved_run_for_dispatch(
+        pg_client, pg_session
+    )
+    dispatched = pg_client.post(
+        f"/api/v1/runs/{run_id}/dispatch",
+        json={
+            "idempotency_key": "synthetic-pause-worker-dispatch",
+            "expected_revision": 3,
+            "plan_hash": plan_hash,
+        },
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert dispatched.status_code == 202
+    outbox = pg_session.scalar(
+        select(RunDispatchOutbox).where(RunDispatchOutbox.run_id == run_id)
+    )
+    assert outbox is not None
+    run = pg_session.get(AssessmentRun, run_id)
+    assert run is not None
+    run.status = AssessmentRunStatus.PAUSED
+    pg_session.flush()
+
+    def resume_during_sleep(_seconds: float) -> None:
+        run.status = AssessmentRunStatus.RUNNING
+        pg_session.flush()
+
+    monkeypatch.setattr("app.workers.synthetic_tasks.time.sleep", resume_during_sleep)
+    monkeypatch.setattr(pg_session, "close", lambda: None)
+    monkeypatch.setattr(
+        "app.workers.synthetic_tasks.get_session_factory",
+        lambda: lambda: pg_session,
+    )
+
+    result = synthetic_run.run(**outbox.payload)
+    assert result["status"] == "completed", result
+    pg_session.refresh(run)
+    assert run.status == AssessmentRunStatus.COMPLETED
+    event_types = [
+        event.event_type
+        for event in pg_session.scalars(
+            select(RunEvent)
+            .where(RunEvent.run_id == run_id)
+            .order_by(RunEvent.sequence_no.asc())
+        ).all()
+    ]
+    assert "run.started" in event_types
+    assert "run.completed" in event_types
+
+
+def test_synthetic_worker_honors_cancellation(
+    pg_client: TestClient,
+    pg_session: Session,
+    monkeypatch,
+) -> None:
+    run_id, admin_token, plan_hash = _create_approved_run_for_dispatch(
+        pg_client, pg_session
+    )
+    dispatched = pg_client.post(
+        f"/api/v1/runs/{run_id}/dispatch",
+        json={
+            "idempotency_key": "synthetic-cancel-worker-dispatch",
+            "expected_revision": 3,
+            "plan_hash": plan_hash,
+        },
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert dispatched.status_code == 202
+    outbox = pg_session.scalar(
+        select(RunDispatchOutbox).where(RunDispatchOutbox.run_id == run_id)
+    )
+    assert outbox is not None
+    run = pg_session.get(AssessmentRun, run_id)
+    assert run is not None
+    run.status = AssessmentRunStatus.CANCELLING
+    pg_session.flush()
+
+    monkeypatch.setattr(pg_session, "close", lambda: None)
+    monkeypatch.setattr(
+        "app.workers.synthetic_tasks.get_session_factory",
+        lambda: lambda: pg_session,
+    )
+
+    result = synthetic_run.run(**outbox.payload)
+    assert result["status"] == "cancelled"
+    pg_session.refresh(run)
+    assert run.status == AssessmentRunStatus.CANCELLED
+
+
+def test_synthetic_worker_rechecks_cancellation_before_completion(
+    pg_client: TestClient,
+    pg_session: Session,
+    monkeypatch,
+) -> None:
+    run_id, admin_token, plan_hash = _create_approved_run_for_dispatch(
+        pg_client, pg_session
+    )
+    dispatched = pg_client.post(
+        f"/api/v1/runs/{run_id}/dispatch",
+        json={
+            "idempotency_key": "synthetic-race-worker-dispatch",
+            "expected_revision": 3,
+            "plan_hash": plan_hash,
+        },
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert dispatched.status_code == 202
+    outbox = pg_session.scalar(
+        select(RunDispatchOutbox).where(RunDispatchOutbox.run_id == run_id)
+    )
+    assert outbox is not None
+    run = pg_session.get(AssessmentRun, run_id)
+    assert run is not None
+
+    original_revalidate = AssessmentRunService.revalidate_run
+
+    def cancel_during_revalidation(self, current_run):
+        original_revalidate(self, current_run)
+        current_run.status = AssessmentRunStatus.CANCELLING
+        pg_session.flush()
+
+    monkeypatch.setattr(
+        AssessmentRunService,
+        "revalidate_run",
+        cancel_during_revalidation,
+    )
+    monkeypatch.setattr(pg_session, "close", lambda: None)
+    monkeypatch.setattr(
+        "app.workers.synthetic_tasks.get_session_factory",
+        lambda: lambda: pg_session,
+    )
+
+    result = synthetic_run.run(**outbox.payload)
+    assert result["status"] == "cancelled"
+    pg_session.refresh(run)
+    assert run.status == AssessmentRunStatus.CANCELLED
+
+
 def test_dispatch_recovery_is_bounded_revalidated_and_audited(
     pg_client: TestClient,
     pg_session: Session,
@@ -553,7 +697,10 @@ def test_dispatch_recovery_is_bounded_revalidated_and_audited(
     )
     assert initial.status_code == 202
     dispatch_id = initial.json()["dispatch"]["id"]
-    service = RunDispatchService(pg_session)
+    service = RunDispatchService(
+        pg_session,
+        workspace_id=pg_session.info["acceptance_workspace_id"],
+    )
     failed = service.record_delivery_failure(
         dispatch_id,
         failure_code="broker_unavailable",
@@ -718,6 +865,7 @@ def test_dispatch_worker_disabled_and_redis_unavailable_boundaries(
     worker_disabled = RunDispatchService(
         pg_session,
         settings=make_test_settings(WORKER_ENABLED=False),
+        workspace_id=pg_session.info["acceptance_workspace_id"],
     )
     try:
         worker_disabled.dispatch(UUID(run_id), payload=RunDispatchRequest(**payload), actor=actor)
@@ -736,6 +884,7 @@ def test_dispatch_worker_disabled_and_redis_unavailable_boundaries(
             WORKER_ENABLED=True,
             QUEUE_REQUIRE_REDIS=True,
         ),
+        workspace_id=pg_session.info["acceptance_workspace_id"],
     )
     try:
         redis_disabled.dispatch(
@@ -797,7 +946,10 @@ def test_dispatch_denies_revoked_authorization_and_duplicate_delivery_is_stable(
     )
     assert queued.status_code == 202
     dispatch_id = queued.json()["dispatch"]["id"]
-    service = RunDispatchService(pg_session)
+    service = RunDispatchService(
+        pg_session,
+        workspace_id=pg_session.info["acceptance_workspace_id"],
+    )
     first = service.record_delivery_success(dispatch_id)
     repeated = service.record_delivery_success(dispatch_id)
     assert first.status == RunDispatchStatus.DELIVERED
@@ -932,6 +1084,7 @@ def test_authorized_config_run_pins_scope_dispatches_and_is_idempotent(
         "hostname",
         "correlation_id",
         "attempt_number",
+        "workspace_id",
     }
 
     class MockAdapter:
@@ -981,7 +1134,7 @@ def test_authorized_config_run_pins_scope_dispatches_and_is_idempotent(
         outbox.payload,
         adapter=adapter,
     )
-    assert result["status"] == "completed"
+    assert result["status"] == "completed", result
     assert result["provenance"] == "passive_https_configuration"
     assert result["request_count"] == 1
     assert result["findings_created"] == 1
@@ -1063,3 +1216,57 @@ def test_authorized_config_rejects_expired_or_mismatched_host_scope(
             AssessmentRun.execution_mode == "authorized_config",
         )
     ).all()
+
+
+def test_run_pause_resume_and_audit(
+    pg_client: TestClient,
+    pg_session: Session,
+) -> None:
+    _target, _policy, assessment = _seed_approved_assessment(pg_session)
+    _analyst, analyst_token = _make_user_token(
+        pg_session,
+        email=f"pause-analyst-{uuid4().hex}@recontact.dev",
+        role=UserRole.ANALYST,
+    )
+    created = pg_client.post(
+        f"/api/v1/assessments/{assessment.id}/runs",
+        json={
+            "execution_mode": "synthetic",
+            "profile_id": "synthetic_only",
+            "profile_version": "1",
+            "idempotency_key": f"pause-run-{uuid4().hex}",
+        },
+        headers={"Authorization": f"Bearer {analyst_token}"},
+    )
+    assert created.status_code == 201
+    run_id = created.json()["id"]
+    run = pg_session.scalar(select(AssessmentRun).where(AssessmentRun.id == UUID(run_id)))
+    assert run is not None
+    run.status = AssessmentRunStatus.RUNNING
+    pg_session.flush()
+
+    paused = pg_client.post(
+        f"/api/v1/runs/{run_id}/pause",
+        headers={"Authorization": f"Bearer {analyst_token}"},
+    )
+    assert paused.status_code == 200
+    assert paused.json()["status"] == "paused"
+    paused_run = pg_session.scalar(select(AssessmentRun).where(AssessmentRun.id == UUID(run_id)))
+    assert paused_run is not None
+    assert paused_run.paused_at is not None
+
+    resumed = pg_client.post(
+        f"/api/v1/runs/{run_id}/resume",
+        headers={"Authorization": f"Bearer {analyst_token}"},
+    )
+    assert resumed.status_code == 200
+    assert resumed.json()["status"] == "running"
+
+    events = pg_client.get(
+        f"/api/v1/runs/{run_id}/events",
+        headers={"Authorization": f"Bearer {analyst_token}"},
+    )
+    assert events.status_code == 200
+    event_types = [item["event_type"] for item in events.json()["items"]]
+    assert "run.paused" in event_types
+    assert "run.resumed" in event_types

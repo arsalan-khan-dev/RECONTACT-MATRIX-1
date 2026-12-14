@@ -16,22 +16,44 @@ class AssetRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def get_by_id(self, asset_id: UUID) -> DiscoveredAsset | None:
-        return self.db.get(DiscoveredAsset, asset_id)
+    def get_by_id(
+        self, asset_id: UUID, workspace_id: UUID | None = None
+    ) -> DiscoveredAsset | None:
+        if workspace_id is None:
+            return None
+        return self.db.scalar(
+            select(DiscoveredAsset).where(
+                DiscoveredAsset.id == asset_id,
+                DiscoveredAsset.workspace_id == workspace_id,
+            )
+        )
 
-    def get_import_batch(self, batch_id: UUID) -> AssetImportBatch | None:
-        return self.db.get(AssetImportBatch, batch_id)
+    def get_import_batch(
+        self, batch_id: UUID, workspace_id: UUID | None = None
+    ) -> AssetImportBatch | None:
+        if workspace_id is None:
+            return None
+        return self.db.scalar(
+            select(AssetImportBatch).where(
+                AssetImportBatch.id == batch_id,
+                AssetImportBatch.workspace_id == workspace_id,
+            )
+        )
 
     def get_by_source_record(
         self,
         *,
         target_id: UUID,
+        workspace_id: UUID | None = None,
         source_name: str,
         source_record_id: str,
     ) -> DiscoveredAsset | None:
+        if workspace_id is None:
+            return None
         return self.db.scalar(
             select(DiscoveredAsset).where(
                 DiscoveredAsset.target_id == target_id,
+                DiscoveredAsset.workspace_id == workspace_id,
                 DiscoveredAsset.source_name == source_name,
                 DiscoveredAsset.source_record_id == source_record_id,
             )
@@ -41,12 +63,18 @@ class AssetRepository:
         self,
         target_id: UUID,
         *,
+        workspace_id: UUID | None = None,
         asset_kind: InventoryAssetKind | None,
         search: str | None,
         limit: int,
         offset: int,
     ) -> tuple[list[DiscoveredAsset], int]:
-        filters = [DiscoveredAsset.target_id == target_id]
+        if workspace_id is None:
+            return [], 0
+        filters = [
+            DiscoveredAsset.target_id == target_id,
+            DiscoveredAsset.workspace_id == workspace_id,
+        ]
         if asset_kind is not None:
             filters.append(DiscoveredAsset.asset_kind == asset_kind)
         if search:

@@ -5,6 +5,7 @@ import json
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppError, ConflictError, NotFoundError
@@ -56,11 +57,27 @@ def _operation_fingerprint(operation: dict[str, object]) -> str:
 class SyntheticInventoryService:
     """Imports bounded fixture text into local records; never reads paths or makes network calls."""
 
-    def __init__(self, db: Session, audit_service: AuditService | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        audit_service: AuditService | None = None,
+        workspace_id: UUID | None = None,
+    ) -> None:
         self.db = db
+        self.workspace_id = workspace_id
         self.assets = AssetRepository(db)
         self.openapi = OpenApiRepository(db)
         self.audit = audit_service or AuditService(db)
+
+    def _require_target(self, target_id: UUID) -> Target | None:
+        if self.workspace_id is None:
+            return None
+        return self.db.scalar(
+            select(Target).where(
+                Target.id == target_id,
+                Target.workspace_id == self.workspace_id,
+            )
+        )
 
     def _audit(
         self,
@@ -104,7 +121,7 @@ class SyntheticInventoryService:
         payload: AssetFixtureImport,
         actor: User,
     ) -> AssetImportBatch:
-        if self.db.get(Target, target_id) is None:
+        if self._require_target(target_id) is None:
             raise NotFoundError("Target not found.")
         fixture, document_sha256 = self._parse_asset_payload(payload)
 
@@ -113,6 +130,7 @@ class SyntheticInventoryService:
             fingerprint = _asset_fingerprint(record)
             existing = self.assets.get_by_source_record(
                 target_id=target_id,
+                workspace_id=self.workspace_id,
                 source_name=payload.source_name,
                 source_record_id=record.source_record_id,
             )
@@ -135,6 +153,7 @@ class SyntheticInventoryService:
         linked_count = len(prepared) - created_count
         batch = self.assets.create_import_batch(
             AssetImportBatch(
+                workspace_id=self.workspace_id,
                 target_id=target_id,
                 source_name=payload.source_name,
                 document_format=payload.document_format,
@@ -151,6 +170,7 @@ class SyntheticInventoryService:
                 continue
             self.assets.create_asset(
                 DiscoveredAsset(
+                    workspace_id=self.workspace_id,
                     target_id=target_id,
                     import_batch_id=batch.id,
                     source_name=payload.source_name,
@@ -193,10 +213,11 @@ class SyntheticInventoryService:
         limit: int,
         offset: int,
     ) -> PaginatedAssetsResponse:
-        if self.db.get(Target, target_id) is None:
+        if self._require_target(target_id) is None:
             raise NotFoundError("Target not found.")
         rows, total = self.assets.list_for_target(
             target_id,
+            workspace_id=self.workspace_id,
             asset_kind=asset_kind,
             search=search,
             limit=limit,
@@ -210,13 +231,13 @@ class SyntheticInventoryService:
         )
 
     def get_asset(self, asset_id: UUID) -> DiscoveredAsset:
-        asset = self.assets.get_by_id(asset_id)
+        asset = self.assets.get_by_id(asset_id, workspace_id=self.workspace_id)
         if asset is None:
             raise NotFoundError("Asset not found.")
         return asset
 
     def get_asset_for_target(self, target_id: UUID, asset_id: UUID) -> DiscoveredAsset:
-        if self.db.get(Target, target_id) is None:
+        if self._require_target(target_id) is None:
             raise NotFoundError("Target not found.")
         asset = self.get_asset(asset_id)
         if asset.target_id != target_id:
@@ -224,7 +245,7 @@ class SyntheticInventoryService:
         return asset
 
     def get_asset_import_batch(self, batch_id: UUID) -> AssetImportBatch:
-        batch = self.assets.get_import_batch(batch_id)
+        batch = self.assets.get_import_batch(batch_id, workspace_id=self.workspace_id)
         if batch is None:
             raise NotFoundError("Asset import batch not found.")
         return batch
@@ -268,6 +289,7 @@ class SyntheticInventoryService:
             fingerprint = _operation_fingerprint(operation)
             existing = self.openapi.get_operation(
                 asset_id=asset.id,
+                workspace_id=self.workspace_id,
                 method=operation["method"],
                 path=str(operation["path"]),
             )
@@ -290,6 +312,7 @@ class SyntheticInventoryService:
         linked_count = len(prepared) - created_count
         batch = self.openapi.create_import_batch(
             OpenApiImportBatch(
+                workspace_id=self.workspace_id,
                 asset_id=asset.id,
                 source_name=payload.source_name,
                 document_format=payload.document_format,
@@ -308,6 +331,7 @@ class SyntheticInventoryService:
                 continue
             self.openapi.create_operation(
                 ApiOperation(
+                    workspace_id=self.workspace_id,
                     asset_id=asset.id,
                     import_batch_id=batch.id,
                     method=operation["method"],
@@ -316,6 +340,13 @@ class SyntheticInventoryService:
                     summary=operation["summary"],
                     deprecated=bool(operation["deprecated"]),
                     parameters=operation["parameters"],
+                    request_schemas=operation["request_schemas"],
+                    response_schemas=operation["response_schemas"],
+                    security_declared=bool(operation["security_declared"]),
+                    auth_required=bool(operation["auth_required"]),
+                    security_requirements=operation["security_requirements"],
+                    security_schemes=operation["security_schemes"],
+                    documented_auth_responses=operation["documented_auth_responses"],
                     fingerprint=fingerprint,
                     created_by=actor.id,
                 )
@@ -343,13 +374,15 @@ class SyntheticInventoryService:
         return batch
 
     def get_openapi_import_batch(self, batch_id: UUID) -> OpenApiImportBatch:
-        batch = self.openapi.get_import_batch(batch_id)
+        batch = self.openapi.get_import_batch(batch_id, workspace_id=self.workspace_id)
         if batch is None:
             raise NotFoundError("OpenAPI import batch not found.")
         return batch
 
     def get_operation(self, operation_id: UUID) -> ApiOperation:
-        operation = self.openapi.get_operation_by_id(operation_id)
+        operation = self.openapi.get_operation_by_id(
+            operation_id, workspace_id=self.workspace_id
+        )
         if operation is None:
             raise NotFoundError("API operation not found.")
         return operation
@@ -365,6 +398,7 @@ class SyntheticInventoryService:
         self.get_asset(asset_id)
         rows, total = self.openapi.list_operations(
             asset_id,
+            workspace_id=self.workspace_id,
             method=method,
             limit=limit,
             offset=offset,

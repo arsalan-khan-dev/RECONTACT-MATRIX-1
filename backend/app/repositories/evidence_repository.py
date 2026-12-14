@@ -14,23 +14,40 @@ class EvidenceRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def get_by_id(self, evidence_id: UUID) -> FindingEvidence | None:
+    def get_by_id(
+        self,
+        evidence_id: UUID,
+        workspace_id: UUID | None = None,
+    ) -> FindingEvidence | None:
         """Fetch an evidence record by primary key."""
-        return self.db.get(FindingEvidence, evidence_id)
+        if workspace_id is None:
+            return None
+        stmt = select(FindingEvidence).where(
+            FindingEvidence.id == evidence_id,
+            FindingEvidence.workspace_id == workspace_id,
+        )
+        return self.db.scalar(stmt)
 
     def get_by_finding_and_ref(
-        self, finding_id: UUID, evidence_reference: str
+        self,
+        finding_id: UUID,
+        evidence_reference: str,
+        workspace_id: UUID | None = None,
     ) -> FindingEvidence | None:
         """Check whether an evidence_reference already exists for a finding."""
+        if workspace_id is None:
+            return None
         stmt = select(FindingEvidence).where(
             FindingEvidence.finding_id == finding_id,
             FindingEvidence.evidence_reference == evidence_reference,
+            FindingEvidence.workspace_id == workspace_id,
         )
         return self.db.scalar(stmt)
 
     def create(
         self,
         *,
+        workspace_id: UUID,
         finding_id: UUID,
         evidence_reference: str,
         evidence_type: EvidenceType,
@@ -41,6 +58,7 @@ class EvidenceRepository:
     ) -> FindingEvidence:
         """Insert a synthetic evidence metadata record."""
         item = FindingEvidence(
+            workspace_id=workspace_id,
             finding_id=finding_id,
             evidence_reference=evidence_reference,
             evidence_type=evidence_type,

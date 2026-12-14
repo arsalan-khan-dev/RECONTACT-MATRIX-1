@@ -55,6 +55,12 @@ class AssetImportBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Provenance and bounded counts for one locally supplied asset fixture."""
 
     __tablename__ = "asset_import_batches"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         CheckConstraint(
             "length(document_sha256) = 64",
@@ -103,6 +109,12 @@ class DiscoveredAsset(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Synthetic asset metadata; locator and network interaction fields are omitted."""
 
     __tablename__ = "discovered_assets"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         UniqueConstraint(
             "target_id",
@@ -154,6 +166,12 @@ class OpenApiImportBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Provenance and counts for a supplied local OpenAPI JSON/YAML document."""
 
     __tablename__ = "openapi_import_batches"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         CheckConstraint(
             "length(document_sha256) = 64",
@@ -204,6 +222,12 @@ class ApiOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Path/method and minimal parameter metadata parsed from a local OpenAPI fixture."""
 
     __tablename__ = "api_operations"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         UniqueConstraint("asset_id", "method", "path", name="uq_api_operations_asset_method_path"),
         CheckConstraint("length(fingerprint) = 64", name="fingerprint_length"),
@@ -235,6 +259,23 @@ class ApiOperation(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     summary: Mapped[str | None] = mapped_column(String(500), nullable=True)
     deprecated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     parameters: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
+    request_schemas: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+    response_schemas: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+    security_declared: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    auth_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    security_requirements: Mapped[list[list[str]]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+    security_schemes: Mapped[list[dict[str, str]]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
+    documented_auth_responses: Mapped[list[str]] = mapped_column(
+        JSONB, nullable=False, default=list
+    )
     fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
     created_by: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),

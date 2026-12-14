@@ -24,8 +24,14 @@ from app.services.synthetic_profile_catalog import get_profile, list_profiles
 class SyntheticProfileService:
     """Create persisted synthetic findings from a static, non-operational catalog."""
 
-    def __init__(self, db: Session, audit_service: AuditService | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        audit_service: AuditService | None = None,
+        workspace_id: UUID | None = None,
+    ) -> None:
         self.db = db
+        self.workspace_id = workspace_id
         self.assessments = AssessmentRepository(db)
         self.findings = FindingRepository(db)
         self.audit = audit_service or AuditService(db)
@@ -41,7 +47,9 @@ class SyntheticProfileService:
         actor: User,
     ) -> SyntheticProfileApplyRead:
         """Attach catalog fixtures to an assessment, idempotently and with provenance."""
-        assessment = self.assessments.get_by_id_for_update(assessment_id)
+        assessment = self.assessments.get_by_id_for_update(
+            assessment_id, workspace_id=self.workspace_id
+        )
         if assessment is None:
             raise NotFoundError("Assessment not found.")
         if assessment.status in (AssessmentStatus.COMPLETED, AssessmentStatus.CANCELLED):
@@ -72,7 +80,10 @@ class SyntheticProfileService:
         existing = {
             finding.source_fixture_id: finding
             for finding in self.findings.list_profile_fixtures(
-                assessment.id, profile.profile_id, selected_id_list
+                assessment.id,
+                profile.profile_id,
+                selected_id_list,
+                workspace_id=self.workspace_id,
             )
         }
 
@@ -81,6 +92,7 @@ class SyntheticProfileService:
             if fixture.fixture_id in existing:
                 continue
             finding = self.findings.create(
+                workspace_id=self.workspace_id,
                 assessment_id=assessment.id,
                 target_id=assessment.target_id,
                 title=fixture.title,

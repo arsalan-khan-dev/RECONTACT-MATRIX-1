@@ -113,6 +113,10 @@ export interface AssessmentRunCancellationPayload {
   reason: string;
 }
 
+export interface AssessmentRunStaleRecoveryPayload {
+  reason: string;
+}
+
 export interface RunApprovalPayload {
   decision: "approve" | "reject";
   rationale: string;

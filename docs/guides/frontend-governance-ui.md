@@ -42,9 +42,11 @@ These pages do not implement reconnaissance or invoke scanners. Assessment `in_p
   finding/evidence metadata. Authorized imports require an approved authorization record for the
   selected assessment. Raw HTTP messages, credentials, binary data, and target fetches are not
   supported.
-- `/findings/:id` displays origin, CVSS/confidence history, and local advisory records. The
-  current provider is deterministic and local; no external AI provider is configured, and the
-  backend fails closed in production until one is explicitly configured.
+- `/findings/:id` displays origin, CVSS/confidence history, deterministic local advisory records,
+  and optional Google Gemini explanations. Gemini output is visually separated from verified
+  source data; missing configuration and provider errors are shown without hiding the local path.
+- `/intelligence` can request an optional Gemini assessment summary for the selected assessment.
+  Gemini features only explain stored records and cannot initiate or approve assessments.
 - `/reviews` is a record-only human review queue. Viewers and analysts can read; admins can
   decide items unless they submitted the same item. Decisions do not dispatch work or change scope.
 - All API authorization remains backend-enforced; client routes provide loading, empty, error,

@@ -64,6 +64,7 @@ export interface RecentFindingRead {
   severity: string;
   status: string;
   origin: string;
+  execution_mode: "synthetic" | "controlled_local" | "authorized_architecture" | "authorized_config";
   cvss_score: number | null;
   confidence: string | null;
   created_at: string;
@@ -119,6 +120,7 @@ export interface AssessmentSnapshotFindingRead {
   risk_priority: string;
   risk_score: number | null;
   origin: string;
+  execution_mode: "synthetic" | "controlled_local" | "authorized_architecture" | "authorized_config";
   cvss_vector: string | null;
   cvss_score: number | null;
   cvss_severity: string | null;

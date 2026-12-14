@@ -18,6 +18,7 @@ def _document() -> ReportDocument:
             "generated_at": "2026-12-04T00:00:00+00:00",
             "executive_summary": "Stored synthetic records only.",
             "assessment": {
+                "id": "00000000-0000-0000-0000-000000000002",
                 "name": "Synthetic Assessment",
                 "status": "completed",
                 "snapshot_id": "00000000-0000-0000-0000-000000000001",

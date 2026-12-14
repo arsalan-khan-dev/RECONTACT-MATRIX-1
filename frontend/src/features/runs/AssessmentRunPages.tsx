@@ -393,6 +393,9 @@ export function AssessmentRunDetailPage() {
   const queryClient = useQueryClient();
   const [decisionRationale, setDecisionRationale] = useState("");
   const [cancelReason, setCancelReason] = useState("Operator requested cancellation.");
+  const [recoveryReason, setRecoveryReason] = useState(
+    "Worker task exited after the controlled-local execution deadline.",
+  );
   const [actionMessage, setActionMessage] = useState<string | null>(null);
   const runQuery = useQuery({
     queryKey: ["assessment-run", runId],
@@ -471,6 +474,28 @@ export function AssessmentRunDetailPage() {
       await refreshRun();
     },
   });
+  const recoverMutation = useMutation({
+    mutationFn: () =>
+      apiClient.recoverStaleAssessmentRun(runId, { reason: recoveryReason.trim() }),
+    onSuccess: async () => {
+      setActionMessage("Expired run marked failed after worker inactivity was verified.");
+      await refreshRun();
+    },
+  });
+  const pauseMutation = useMutation({
+    mutationFn: () => apiClient.pauseAssessmentRun(runId),
+    onSuccess: async () => {
+      setActionMessage("Run paused.");
+      await refreshRun();
+    },
+  });
+  const resumeMutation = useMutation({
+    mutationFn: () => apiClient.resumeAssessmentRun(runId),
+    onSuccess: async () => {
+      setActionMessage("Run resumed.");
+      await refreshRun();
+    },
+  });
 
   if (runQuery.isLoading) {
     return <LoadingSpinner label="Loading assessment run..." />;
@@ -499,6 +524,11 @@ export function AssessmentRunDetailPage() {
     ["Completed", run.completed_at],
     ["Deadline", run.deadline_at],
   ] as const;
+  const staleRecoveryAvailable =
+    run.status === "running" &&
+    run.execution_mode === "controlled_local" &&
+    run.deadline_at !== null &&
+    Date.parse(run.deadline_at) + 60_000 <= Date.now();
 
   return (
     <div className="space-y-5">
@@ -591,6 +621,30 @@ export function AssessmentRunDetailPage() {
                   : "the server catalog does not explicitly enable authorized.https-config.v1."}
             </p>
           )}
+          {["running", "paused"].includes(run.status) &&
+            (user?.role === "admin" || user?.role === "analyst") && (
+              <div className="flex gap-2">
+                {run.status === "running" && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    loading={pauseMutation.isPending}
+                    onClick={() => { setActionMessage(null); pauseMutation.mutate(); }}
+                  >
+                    Pause run
+                  </Button>
+                )}
+                {run.status === "paused" && (
+                  <Button
+                    size="sm"
+                    loading={resumeMutation.isPending}
+                    onClick={() => { setActionMessage(null); resumeMutation.mutate(); }}
+                  >
+                    Resume run
+                  </Button>
+                )}
+              </div>
+            )}
           {["draft", "pending_approval", "approved", "queued", "running", "cancelling"].includes(run.status) &&
             (user?.role === "admin" || user?.role === "analyst") && (
               <div className="space-y-2 border-t border-border pt-3">
@@ -608,12 +662,40 @@ export function AssessmentRunDetailPage() {
                 </Button>
               </div>
             )}
-          {(submitMutation.isError || approveMutation.isError || dispatchMutation.isError || cancelMutation.isError) && (
+          {staleRecoveryAvailable && user?.role === "admin" && (
+            <div className="space-y-2 border-t border-border pt-3">
+              <p className="text-xs text-text-secondary">
+                Recovery is available only after the run deadline plus 60 seconds. The API verifies
+                that no matching task is active, reserved, or scheduled before marking it failed.
+              </p>
+              <label htmlFor="run-recovery-reason" className="block text-xs text-text-muted">
+                Recovery reason
+              </label>
+              <textarea
+                id="run-recovery-reason"
+                className="min-h-16 w-full rounded-md border border-border bg-surface px-3 py-2 text-xs text-text-primary"
+                minLength={10}
+                maxLength={1000}
+                value={recoveryReason}
+                onChange={(event) => setRecoveryReason(event.target.value)}
+              />
+              <Button
+                size="sm"
+                variant="danger"
+                loading={recoverMutation.isPending}
+                disabled={recoveryReason.trim().length < 10}
+                onClick={() => recoverMutation.mutate()}
+              >
+                Recover expired run
+              </Button>
+            </div>
+          )}
+          {(submitMutation.isError || approveMutation.isError || dispatchMutation.isError || cancelMutation.isError || recoverMutation.isError) && (
             <ErrorState
               title="Run Action Failed"
               message={
-                (submitMutation.error || approveMutation.error || dispatchMutation.error || cancelMutation.error) instanceof Error
-                  ? ((submitMutation.error || approveMutation.error || dispatchMutation.error || cancelMutation.error) as Error).message
+                (submitMutation.error || approveMutation.error || dispatchMutation.error || cancelMutation.error || recoverMutation.error) instanceof Error
+                  ? ((submitMutation.error || approveMutation.error || dispatchMutation.error || cancelMutation.error || recoverMutation.error) as Error).message
                   : "Unable to update the run."
               }
             />

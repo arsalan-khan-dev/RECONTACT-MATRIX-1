@@ -28,7 +28,7 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
   const [evidenceReference, setEvidenceReference] = useState("");
   const [authorizedHostnames, setAuthorizedHostnames] = useState("");
   const [evidenceType, setEvidenceType] = useState<
-    "authorization_letter" | "domain_control" | "contract"
+    "authorization_letter" | "domain_control" | "contract" | "local_fixture_consent"
   >("authorization_letter");
   const [evidenceSha256, setEvidenceSha256] = useState("");
   const [party, setParty] = useState("");
@@ -53,10 +53,12 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
       apiClient.createAssessmentAuthorization(assessmentId, {
         authorization_reference: reference.trim(),
         evidence_reference: evidenceReference.trim() || undefined,
-        authorized_hostnames: authorizedHostnames
-          .split(/[\n,]/)
-          .map((hostname) => hostname.trim())
-          .filter(Boolean),
+        authorized_hostnames: evidenceType === "local_fixture_consent"
+          ? ["controlled-fixture"]
+          : authorizedHostnames
+              .split(/[\n,]/)
+              .map((hostname) => hostname.trim())
+              .filter(Boolean),
         evidence_metadata: {
           type: evidenceType,
           ...(evidenceSha256.trim() ? { sha256: evidenceSha256.trim().toLowerCase() } : {}),
@@ -121,8 +123,9 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
           <CardTitle>Authorization Records</CardTitle>
           <p className="mt-1 text-xs text-text-secondary">
             Analysts create authorization records; a different administrator independently reviews
-            them, verifies ownership, and may revoke them. Store evidence identifiers and metadata
-            only—uploads are not enabled.
+            them and may revoke them. Local-fixture consent is restricted to the built-in fixture
+            and does not authorize external hosts. Store evidence identifiers and metadata only;
+            uploads are not enabled.
           </p>
         </div>
       </CardHeader>
@@ -145,17 +148,7 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
             </label>
             <label className="space-y-1 text-xs text-text-secondary">
               Evidence reference (identifier only)
-              <input className={fieldClass} required maxLength={120} pattern="[A-Za-z0-9][A-Za-z0-9._:-]{2,119}" value={evidenceReference} onChange={(event) => setEvidenceReference(event.target.value)} />
-            </label>
-            <label className="space-y-1 text-xs text-text-secondary">
-              Authorized hostnames (comma- or newline-separated)
-              <textarea
-                className={`${fieldClass} min-h-16 font-mono`}
-                required
-                value={authorizedHostnames}
-                onChange={(event) => setAuthorizedHostnames(event.target.value)}
-                placeholder="app.example.org"
-              />
+              <input className={fieldClass} required maxLength={120} pattern="[A-Za-z0-9][A-Za-z0-9._:\x2d]{2,119}" value={evidenceReference} onChange={(event) => setEvidenceReference(event.target.value)} />
             </label>
             <label className="space-y-1 text-xs text-text-secondary">
               Evidence type
@@ -163,7 +156,24 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
                 <option value="authorization_letter">Authorization letter</option>
                 <option value="domain_control">Domain control</option>
                 <option value="contract">Contract</option>
+                <option value="local_fixture_consent">Built-in local fixture consent</option>
               </Select>
+            </label>
+            <label className="space-y-1 text-xs text-text-secondary">
+              {evidenceType === "local_fixture_consent"
+                ? "Fixed local fixture hostname"
+                : "Authorized hostnames (comma- or newline-separated)"}
+              {evidenceType === "local_fixture_consent" ? (
+                <div className={`${fieldClass} font-mono`}>controlled-fixture</div>
+              ) : (
+                <textarea
+                  className={`${fieldClass} min-h-16 font-mono`}
+                  required
+                  value={authorizedHostnames}
+                  onChange={(event) => setAuthorizedHostnames(event.target.value)}
+                  placeholder="app.example.org"
+                />
+              )}
             </label>
             <label className="space-y-1 text-xs text-text-secondary sm:col-span-2">
               Evidence SHA-256 (optional)
@@ -198,7 +208,8 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
                 loading={createMutation.isPending}
                 disabled={
                   !reference.trim() || !evidenceReference.trim() || !party.trim() ||
-                  !purpose.trim() || !authorizedHostnames.trim() ||
+                  !purpose.trim() ||
+                  (evidenceType !== "local_fixture_consent" && !authorizedHostnames.trim()) ||
                   (Boolean(evidenceSha256.trim()) && !/^[a-fA-F0-9]{64}$/.test(evidenceSha256.trim()))
                 }
               >
@@ -275,8 +286,9 @@ function AuthorizationCard({
       {isAdmin && pending && (
         <div className="mt-3 space-y-2 border-t border-border pt-3">
           <p className="text-xs text-text-secondary">
-            Approve only after independently verifying ownership; approval marks ownership verified.
-            Reject marks the ownership claim rejected.
+            {record.evidence_metadata?.type === "local_fixture_consent"
+              ? "Approve only after verifying the built-in fixture reference and active scope. This consent does not authorize external hosts."
+              : "Approve only after independently verifying ownership; approval marks ownership verified. Reject marks the ownership claim rejected."}
           </p>
           <label className="block space-y-1 text-xs text-text-secondary">
             Review rationale (minimum 10 characters)

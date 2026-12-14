@@ -4,8 +4,10 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
-    env_file:
-      - ../.env
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:?POSTGRES_DB is required}"
+      POSTGRES_USER: "${POSTGRES_USER:?POSTGRES_USER is required}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
     expose:
       - "5432"
     volumes:
@@ -107,6 +109,7 @@ services:
       ]
     networks:
       - recontact_internal
+      - scanner_fixture_internal
     healthcheck:
       test:
         [
@@ -119,6 +122,92 @@ services:
       timeout: 3s
       retries: 6
       start_period: 5s
+
+  zap-local:
+    image: ghcr.io/zaproxy/zaproxy:2.16.1
+    profiles:
+      - local-scanners
+    command:
+      [
+        "zap-baseline.py",
+        "-t",
+        "http://controlled-fixture:8081/web/config",
+        "-j",
+        "-m",
+        "1",
+        "-T",
+        "1",
+        "-I",
+        "-J",
+        "/reports/zap-report.json",
+      ]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /home/zap/.ZAP:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 128
+    volumes:
+      - scanner_reports:/reports
+    networks:
+      - scanner_fixture_internal
+    depends_on:
+      controlled-fixture:
+        condition: service_healthy
+
+  nuclei-local:
+    image: projectdiscovery/nuclei:v3.4.10
+    profiles:
+      - local-scanners
+    command:
+      [
+        "-u",
+        "http://controlled-fixture:8081",
+        "-t",
+        "/templates/fixture-header-check.yaml",
+        "-jsonl",
+        "-silent",
+        "-timeout",
+        "2",
+        "-retries",
+        "0",
+        "-rate-limit",
+        "1",
+        "-concurrency",
+        "1",
+        "-bulk-size",
+        "1",
+        "-disable-redirects",
+        "-no-interactsh",
+        "-duc",
+        "-o",
+        "/reports/nuclei-report.jsonl",
+      ]
+    environment:
+      HOME: /tmp
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 384m
+    cpus: 0.5
+    pids_limit: 64
+    volumes:
+      - ./../backend/app/fixtures/nuclei-local:/templates:ro
+      - scanner_reports:/reports
+    networks:
+      - scanner_fixture_internal
+    depends_on:
+      controlled-fixture:
+        condition: service_healthy
 
   worker:
     profiles:
@@ -183,8 +272,8 @@ services:
       context: ../frontend
       dockerfile: Dockerfile
     restart: unless-stopped
-    env_file:
-      - ../.env
+    environment:
+      VITE_API_BASE_URL: "${VITE_API_BASE_URL:-http://localhost:8000/api/v1}"
     ports:
       - "127.0.0.1:5173:5173"
     volumes:
@@ -214,6 +303,9 @@ networks:
   recontact_internal:
     driver: bridge
     internal: true
+  scanner_fixture_internal:
+    driver: bridge
+    internal: true
   recontact_edge:
     driver: bridge
 
@@ -221,3 +313,4 @@ volumes:
   postgres_data:
   redis_data:
   report_data:
+  scanner_reports:

@@ -6,7 +6,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_audit_service, require_roles
+from app.api.deps import (
+    ActiveWorkspaceContext,
+    get_active_workspace,
+    get_workspace_audit_service,
+    require_workspace_roles,
+)
 from app.db.session import get_db
 from app.models.finding import FindingSeverity, FindingStatus
 from app.models.user import User, UserRole
@@ -32,21 +37,31 @@ _WRITE_ROLES = (UserRole.ADMIN, UserRole.ANALYST)
 
 def _get_finding_service(
     db: Annotated[Session, Depends(get_db)],
-    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    audit_service: Annotated[AuditService, Depends(get_workspace_audit_service)],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
 ) -> FindingService:
-    return FindingService(db=db, audit_service=audit_service)
+    return FindingService(
+        db=db,
+        audit_service=audit_service,
+        workspace_id=workspace.workspace_id,
+    )
 
 
 def _get_evidence_service(
     db: Annotated[Session, Depends(get_db)],
-    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    audit_service: Annotated[AuditService, Depends(get_workspace_audit_service)],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
 ) -> EvidenceService:
-    return EvidenceService(db=db, audit_service=audit_service)
+    return EvidenceService(
+        db=db,
+        audit_service=audit_service,
+        workspace_id=workspace.workspace_id,
+    )
 
 
 @router.get("/findings", response_model=PaginatedFindingsResponse)
 def list_findings(
-    _user: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _user: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[FindingService, Depends(_get_finding_service)],
     assessment_id: UUID | None = None,
     target_id: UUID | None = None,
@@ -78,7 +93,7 @@ def list_findings(
 def create_finding(
     assessment_id: UUID,
     payload: FindingCreate,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[FindingService, Depends(_get_finding_service)],
 ) -> FindingRead:
     """Create a synthetic finding on an eligible (non-terminal) assessment."""
@@ -89,7 +104,7 @@ def create_finding(
 @router.get("/findings/{finding_id}", response_model=FindingDetailRead)
 def get_finding_detail(
     finding_id: UUID,
-    _user: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _user: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[FindingService, Depends(_get_finding_service)],
 ) -> FindingDetailRead:
     """Retrieve synthetic finding detail including evidence metadata."""
@@ -99,7 +114,7 @@ def get_finding_detail(
 @router.get("/evidence/{evidence_id}", response_model=EvidenceRead)
 def get_finding_evidence(
     evidence_id: UUID,
-    _user: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _user: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[EvidenceService, Depends(_get_evidence_service)],
 ) -> EvidenceRead:
     """Retrieve sanitized synthetic evidence metadata."""
@@ -110,7 +125,7 @@ def get_finding_evidence(
 def update_finding(
     finding_id: UUID,
     payload: FindingUpdate,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[FindingService, Depends(_get_finding_service)],
 ) -> FindingRead:
     """Update synthetic finding metadata (severity overrides require admin)."""
@@ -122,7 +137,7 @@ def update_finding(
 def transition_finding_status(
     finding_id: UUID,
     payload: FindingStatusUpdate,
-    operator: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[FindingService, Depends(_get_finding_service)],
 ) -> FindingRead:
     """Transition finding status (accepted_risk requires admin and rationale)."""
@@ -138,7 +153,7 @@ def transition_finding_status(
 def create_finding_evidence(
     finding_id: UUID,
     payload: EvidenceCreate,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[EvidenceService, Depends(_get_evidence_service)],
 ) -> EvidenceRead:
     """Attach sanitized synthetic evidence metadata to a finding."""
@@ -150,7 +165,7 @@ def create_finding_evidence(
 def update_finding_evidence(
     evidence_id: UUID,
     payload: EvidenceUpdate,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[EvidenceService, Depends(_get_evidence_service)],
 ) -> EvidenceRead:
     """Update synthetic evidence metadata."""
@@ -161,7 +176,7 @@ def update_finding_evidence(
 @router.delete("/evidence/{evidence_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_finding_evidence(
     evidence_id: UUID,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[EvidenceService, Depends(_get_evidence_service)],
 ) -> Response:
     """Delete a synthetic evidence metadata record."""
@@ -171,7 +186,7 @@ def delete_finding_evidence(
 
 @router.get("/risk-summary", response_model=RiskSummaryRead)
 def get_risk_summary(
-    _user: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _user: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[FindingService, Depends(_get_finding_service)],
     target_id: UUID | None = None,
     assessment_id: UUID | None = None,

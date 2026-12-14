@@ -4,7 +4,11 @@ import pytest
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.config import ISOLATED_TEST_DATABASE_NAME
+from app.core.config import (
+    ISOLATED_ACCEPTANCE_DATABASE_NAME,
+    ISOLATED_TEST_DATABASE_NAME,
+    Settings,
+)
 from app.db import verify_database
 from tests.conftest import make_test_settings
 
@@ -45,6 +49,39 @@ def test_test_settings_require_exact_isolated_database() -> None:
         make_test_settings(
             DATABASE_URL="postgresql+psycopg://user:pass@postgres:5432/rtm_devtest"
         )
+
+
+def test_test_settings_reject_acceptance_database_and_non_loopback_hosts() -> None:
+    with pytest.raises(ValueError, match="TEST_DATABASE_NAME"):
+        make_test_settings(
+            TEST_DATABASE_NAME=ISOLATED_ACCEPTANCE_DATABASE_NAME,
+            DATABASE_URL=(
+                "postgresql+psycopg://user:pass@127.0.0.1:5432/"
+                f"{ISOLATED_ACCEPTANCE_DATABASE_NAME}"
+            ),
+        )
+
+    with pytest.raises(ValueError, match="loopback"):
+        make_test_settings(
+            DATABASE_URL=(
+                f"postgresql+psycopg://user:pass@postgres:5432/{ISOLATED_TEST_DATABASE_NAME}"
+            )
+        )
+
+
+def test_acceptance_settings_use_the_separate_acceptance_database() -> None:
+    settings = Settings(
+        _env_file=None,
+        APP_ENV="acceptance",
+        JWT_SECRET_KEY="test-only-signing-key-that-is-over-32-characters-long",
+        DATABASE_URL=(
+            "postgresql+psycopg://user:pass@acceptance-postgres:5432/"
+            f"{ISOLATED_ACCEPTANCE_DATABASE_NAME}"
+        ),
+        TEST_DATABASE_NAME=ISOLATED_ACCEPTANCE_DATABASE_NAME,
+    )
+
+    assert make_url(settings.DATABASE_URL).database == ISOLATED_ACCEPTANCE_DATABASE_NAME
 
 
 def test_runtime_identity_check_requires_exact_database(monkeypatch: pytest.MonkeyPatch) -> None:

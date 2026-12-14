@@ -35,8 +35,14 @@ from app.services.phase5_snapshot_service import SnapshotService
 class AssessmentService:
     """Manages assessment governance records without initiating any network or scan activity."""
 
-    def __init__(self, db: Session, audit_service: AuditService | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        audit_service: AuditService | None = None,
+        workspace_id: UUID | None = None,
+    ) -> None:
         self.db = db
+        self.workspace_id = workspace_id
         self.assessments = AssessmentRepository(db)
         self.targets = TargetRepository(db)
         self.policies = ScopePolicyRepository(db)
@@ -71,7 +77,10 @@ class AssessmentService:
 
     def get_assessment(self, assessment_id: UUID) -> Assessment:
         """Fetch an assessment or raise NotFoundError."""
-        assessment = self.assessments.get_by_id(assessment_id)
+        assessment = self.assessments.get_by_id(
+            assessment_id,
+            workspace_id=self.workspace_id,
+        )
         if assessment is None:
             raise NotFoundError("Assessment not found.")
         return assessment
@@ -127,6 +136,7 @@ class AssessmentService:
     ) -> PaginatedAssessmentsResponse:
         """Return paginated assessments matching optional filters."""
         items, total = self.assessments.list_assessments(
+            workspace_id=self.workspace_id,
             target_id=target_id,
             status=status,
             assessment_type=assessment_type,
@@ -143,13 +153,22 @@ class AssessmentService:
 
     def create_draft(self, payload: AssessmentCreate, actor: User) -> Assessment:
         """Create a draft assessment pinned to the target's active approved scope policy."""
-        target = self.targets.get_by_id(payload.target_id)
+        target = self.targets.get_by_id(
+            payload.target_id,
+            workspace_id=self.workspace_id,
+        )
         active_policy = (
-            self.policies.get_active_for_target(target.id) if target is not None else None
+            self.policies.get_active_for_target(
+                target.id,
+                workspace_id=self.workspace_id,
+            )
+            if target is not None
+            else None
         )
         target, policy = self._validate_target_and_policy(target, active_policy)
 
         assessment = self.assessments.create(
+            workspace_id=self.workspace_id,
             target_id=target.id,
             scope_policy_id=policy.id,
             name=payload.name,
@@ -253,7 +272,9 @@ class AssessmentService:
         self, assessment_id: UUID, payload: AssessmentReviewRequest, admin: User
     ) -> Assessment:
         """Admin-only review: approve or reject/return pending_approval assessment to draft."""
-        assessment = self.assessments.get_by_id_for_update(assessment_id)
+        assessment = self.assessments.get_by_id_for_update(
+            assessment_id, workspace_id=self.workspace_id
+        )
         if assessment is None:
             raise NotFoundError("Assessment not found.")
         if payload.expected_updated_at is not None:

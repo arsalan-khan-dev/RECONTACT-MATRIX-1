@@ -1,25 +1,30 @@
 """Milestone B1 assessment run lifecycle API routes."""
 
-from collections.abc import Callable
+import json
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, status
+from kombu.exceptions import OperationalError
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_audit_service, get_current_user, require_roles
+from app.api.deps import (
+    ActiveWorkspaceContext,
+    get_active_workspace,
+    get_workspace_audit_service,
+    require_workspace_roles,
+)
 from app.core.config import Settings, get_settings
-from app.core.correlation import get_correlation_id
-from app.core.exceptions import AuthorizationError
+from app.core.exceptions import ConflictError, ServiceUnavailableError
 from app.db.session import get_db
 from app.models.assessment_run import AssessmentRunStatus
-from app.models.audit_log import AuditOutcome
 from app.models.user import User, UserRole
 from app.schemas.assessment_run import (
     AssessmentRunCancellationRequest,
     AssessmentRunCreate,
     AssessmentRunDetailRead,
     AssessmentRunRead,
+    AssessmentRunStaleRecoveryRequest,
     AssessmentRunSubmit,
     PaginatedAssessmentRunsResponse,
     PaginatedRunEventsResponse,
@@ -30,9 +35,11 @@ from app.schemas.run_dispatch import (
     RunDispatchRequest,
     RunDispatchResponse,
 )
+from app.services.assessment_adapters import LOCAL_TASK_NAME
 from app.services.assessment_run_service import AssessmentRunService
 from app.services.audit_service import AuditService
 from app.services.run_dispatch_service import RunDispatchService
+from app.workers.celery_app import celery_app
 
 router = APIRouter(tags=["assessment-runs"])
 
@@ -42,49 +49,28 @@ _WRITE_ROLES = (UserRole.ADMIN, UserRole.ANALYST)
 
 def _get_assessment_run_service(
     db: Annotated[Session, Depends(get_db)],
-    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    audit_service: Annotated[AuditService, Depends(get_workspace_audit_service)],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
 ) -> AssessmentRunService:
-    return AssessmentRunService(db=db, audit_service=audit_service)
+    return AssessmentRunService(
+        db=db,
+        audit_service=audit_service,
+        workspace_id=workspace.workspace_id,
+    )
 
 
 def _get_run_dispatch_service(
     db: Annotated[Session, Depends(get_db)],
-    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    audit_service: Annotated[AuditService, Depends(get_workspace_audit_service)],
     settings: Annotated[Settings, Depends(get_settings)],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
 ) -> RunDispatchService:
-    return RunDispatchService(db=db, audit_service=audit_service, settings=settings)
-
-
-def _require_dispatch_roles(
-    *allowed_roles: UserRole,
-) -> Callable[..., User]:
-    """Require a dispatch role while making authorization audit writes mandatory."""
-
-    def _guard(
-        request: Request,
-        current_user: Annotated[User, Depends(get_current_user)],
-        audit_service: Annotated[AuditService, Depends(get_audit_service)],
-    ) -> User:
-        if current_user.role not in allowed_roles:
-            audit_service.record_event(
-                event_type="auth.access_denied",
-                resource_type="route",
-                resource_id=request.url.path[:64],
-                action=request.method,
-                outcome=AuditOutcome.DENIED,
-                actor=current_user,
-                correlation_id=get_correlation_id(),
-                metadata={
-                    "path": request.url.path,
-                    "required_roles": [role.value for role in allowed_roles],
-                    "actual_role": current_user.role.value,
-                },
-                strict=True,
-            )
-            raise AuthorizationError("You do not have permission to perform this action.")
-        return current_user
-
-    return _guard
+    return RunDispatchService(
+        db=db,
+        audit_service=audit_service,
+        settings=settings,
+        workspace_id=workspace.workspace_id,
+    )
 
 
 @router.post(
@@ -95,7 +81,7 @@ def _require_dispatch_roles(
 def create_assessment_run(
     assessment_id: UUID,
     payload: AssessmentRunCreate,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
 ) -> AssessmentRunRead:
     run = service.create_draft(assessment_id, payload, actor=operator)
@@ -104,7 +90,7 @@ def create_assessment_run(
 
 @router.get("/runs", response_model=PaginatedAssessmentRunsResponse)
 def list_assessment_runs(
-    _user: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _user: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
     status_filter: Annotated[AssessmentRunStatus | None, Query(alias="status")] = None,
     assessment_id: UUID | None = None,
@@ -124,7 +110,7 @@ def list_assessment_runs(
 @router.get("/runs/{run_id}", response_model=AssessmentRunDetailRead)
 def get_assessment_run(
     run_id: UUID,
-    _user: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _user: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
 ) -> AssessmentRunDetailRead:
     return service.get_run_detail(run_id)
@@ -133,7 +119,7 @@ def get_assessment_run(
 @router.post("/runs/{run_id}/submit", response_model=AssessmentRunRead)
 def submit_assessment_run(
     run_id: UUID,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
     payload: AssessmentRunSubmit | None = None,
 ) -> AssessmentRunRead:
@@ -146,7 +132,7 @@ def submit_assessment_run(
 def cancel_assessment_run(
     run_id: UUID,
     payload: AssessmentRunCancellationRequest,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
 ) -> AssessmentRunRead:
     return AssessmentRunRead.model_validate(
@@ -154,11 +140,83 @@ def cancel_assessment_run(
     )
 
 
+def _ensure_run_worker_inactive(run_id: UUID) -> None:
+    inspector = celery_app.control.inspect(timeout=2)
+    try:
+        snapshots = [
+            inspector.active(),
+            inspector.reserved(),
+            inspector.scheduled(),
+        ]
+    except (OperationalError, TimeoutError) as exc:
+        raise ServiceUnavailableError(
+            "Unable to verify that the controlled-local worker is inactive."
+        ) from exc
+
+    if any(snapshot is None or not snapshot for snapshot in snapshots):
+        raise ServiceUnavailableError(
+            "Unable to verify that the controlled-local worker is inactive."
+        )
+
+    run_id_text = str(run_id)
+    for snapshot in snapshots:
+        for tasks in snapshot.values():
+            for task in tasks:
+                task_data = json.dumps(
+                    {"args": task.get("args"), "kwargs": task.get("kwargs")},
+                    default=str,
+                )
+                if task.get("name") == LOCAL_TASK_NAME and run_id_text in task_data:
+                    raise ConflictError(
+                        "The controlled-local task is still active or queued.",
+                        code="run_worker_active",
+                    )
+
+
+@router.post("/runs/{run_id}/recover-stale", response_model=AssessmentRunRead)
+def recover_stale_assessment_run(
+    run_id: UUID,
+    payload: AssessmentRunStaleRecoveryRequest,
+    admin: Annotated[User, Depends(require_workspace_roles(UserRole.ADMIN))],
+    service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
+) -> AssessmentRunRead:
+    _ensure_run_worker_inactive(run_id)
+    run = service.recover_stale_run(
+        run_id,
+        payload,
+        admin=admin,
+        worker_inactive=True,
+    )
+    return AssessmentRunRead.model_validate(service._read(run))
+
+
+@router.post("/runs/{run_id}/pause", response_model=AssessmentRunRead)
+def pause_assessment_run(
+    run_id: UUID,
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
+    service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
+) -> AssessmentRunRead:
+    return AssessmentRunRead.model_validate(
+        service._read(service.pause_run(run_id, actor=operator))
+    )
+
+
+@router.post("/runs/{run_id}/resume", response_model=AssessmentRunRead)
+def resume_assessment_run(
+    run_id: UUID,
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
+    service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
+) -> AssessmentRunRead:
+    return AssessmentRunRead.model_validate(
+        service._read(service.resume_run(run_id, actor=operator))
+    )
+
+
 @router.post("/runs/{run_id}/approval", response_model=AssessmentRunRead)
 def review_assessment_run(
     run_id: UUID,
     payload: RunApprovalRequest,
-    admin: Annotated[User, Depends(require_roles(UserRole.ADMIN))],
+    admin: Annotated[User, Depends(require_workspace_roles(UserRole.ADMIN))],
     service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
 ) -> AssessmentRunRead:
     run = service.review_run(run_id, payload, admin=admin)
@@ -169,11 +227,14 @@ def review_assessment_run(
 def approve_assessment_run(
     run_id: UUID,
     payload: RunApprovalRequest,
-    admin: Annotated[User, Depends(require_roles(UserRole.ADMIN))],
+    admin: Annotated[User, Depends(require_workspace_roles(UserRole.ADMIN))],
     service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
 ) -> AssessmentRunRead:
     if payload.decision != "approve":
-        payload.decision = "approve"
+        raise ConflictError(
+            "The approve route requires decision='approve'.",
+            code="approval_decision_mismatch",
+        )
     run = service.review_run(run_id, payload, admin=admin)
     return AssessmentRunRead.model_validate(service._read(run))
 
@@ -182,11 +243,14 @@ def approve_assessment_run(
 def reject_assessment_run(
     run_id: UUID,
     payload: RunApprovalRequest,
-    admin: Annotated[User, Depends(require_roles(UserRole.ADMIN))],
+    admin: Annotated[User, Depends(require_workspace_roles(UserRole.ADMIN))],
     service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
 ) -> AssessmentRunRead:
     if payload.decision != "reject":
-        payload.decision = "reject"
+        raise ConflictError(
+            "The reject route requires decision='reject'.",
+            code="approval_decision_mismatch",
+        )
     run = service.review_run(run_id, payload, admin=admin)
     return AssessmentRunRead.model_validate(service._read(run))
 
@@ -194,7 +258,7 @@ def reject_assessment_run(
 @router.get("/runs/{run_id}/events", response_model=PaginatedRunEventsResponse)
 def list_assessment_run_events(
     run_id: UUID,
-    _user: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _user: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
     limit: Annotated[int, Query(ge=1, le=100)] = 100,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -210,7 +274,7 @@ def list_assessment_run_events(
 def dispatch_approved_run(
     run_id: UUID,
     payload: RunDispatchRequest,
-    admin: Annotated[User, Depends(_require_dispatch_roles(UserRole.ADMIN))],
+    admin: Annotated[User, Depends(require_workspace_roles(UserRole.ADMIN))],
     service: Annotated[RunDispatchService, Depends(_get_run_dispatch_service)],
 ) -> RunDispatchResponse:
     return service.dispatch(run_id, payload, actor=admin)
@@ -219,7 +283,7 @@ def dispatch_approved_run(
 @router.get("/runs/{run_id}/dispatch", response_model=RunDispatchResponse)
 def get_run_dispatch_status(
     run_id: UUID,
-    _user: Annotated[User, Depends(_require_dispatch_roles(*_READ_ROLES))],
+    _user: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[RunDispatchService, Depends(_get_run_dispatch_service)],
 ) -> RunDispatchResponse:
     return service.get_status(run_id)
@@ -233,7 +297,7 @@ def get_run_dispatch_status(
 def recover_run_dispatch(
     run_id: UUID,
     payload: RunDispatchRecoveryRequest,
-    admin: Annotated[User, Depends(_require_dispatch_roles(UserRole.ADMIN))],
+    admin: Annotated[User, Depends(require_workspace_roles(UserRole.ADMIN))],
     service: Annotated[RunDispatchService, Depends(_get_run_dispatch_service)],
 ) -> RunDispatchResponse:
     return service.recover(run_id, payload, actor=admin)

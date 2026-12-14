@@ -75,8 +75,11 @@ def _seed_active_target_and_policy(
 
 def test_scope_governance_fail_closed_and_deny_wins(pg_session: Session) -> None:
     """ScopeGovernanceService fails closed on every invalid/expired/revoked/infra case."""
-    gov = ScopeGovernanceService(pg_session)
     user, target, _policy = _seed_active_target_and_policy(pg_session)
+    gov = ScopeGovernanceService(
+        pg_session,
+        workspace_id=pg_session.info["acceptance_workspace_id"],
+    )
 
     # 1. Valid in-scope simulated request -> ALLOWED
     ok = gov.evaluate_simulated(
@@ -187,10 +190,12 @@ def test_scope_governance_fail_closed_and_deny_wins(pg_session: Session) -> None
 
 def test_scope_governance_rejects_expired_inactive_and_unconfirmed(pg_session: Session) -> None:
     """Expired policies, inactive targets, and unconfirmed targets all fail closed."""
-    gov = ScopeGovernanceService(pg_session)
-
     u1, t_inactive, _ = _seed_active_target_and_policy(
         pg_session, target_status=TargetStatus.INACTIVE
+    )
+    gov = ScopeGovernanceService(
+        pg_session,
+        workspace_id=pg_session.info["acceptance_workspace_id"],
     )
     assert (
         gov.evaluate_simulated(

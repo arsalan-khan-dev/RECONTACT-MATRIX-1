@@ -41,6 +41,7 @@ class DashboardRepository:
     def summary(
         self,
         *,
+        workspace_id: UUID | None = None,
         date_from: datetime | None,
         date_to: datetime | None,
         target_id: UUID | None,
@@ -50,6 +51,54 @@ class DashboardRepository:
         finding_severity: str | None,
         origin: str | None,
     ) -> dict[str, object]:
+        if workspace_id is None:
+            return {
+                "total_assessments": 0,
+                "assessment_status_distribution": {
+                    value: 0
+                    for value in (
+                        "draft",
+                        "pending_approval",
+                        "approved",
+                        "in_progress",
+                        "completed",
+                        "cancelled",
+                    )
+                },
+                "assessment_type_distribution": {"web": 0, "api": 0, "hybrid": 0},
+                "total_findings": 0,
+                "finding_severity_distribution": {
+                    value: 0 for value in ("critical", "high", "medium", "low", "info")
+                },
+                "finding_status_distribution": {
+                    value: 0
+                    for value in (
+                        "open",
+                        "triaged",
+                        "remediated",
+                        "false_positive",
+                        "accepted_risk",
+                    )
+                },
+                "cvss_distribution": {
+                    value: 0
+                    for value in ("none", "low", "medium", "high", "critical", "not_scored")
+                },
+                "confidence_distribution": {
+                    value: 0
+                    for value in ("tentative", "firm", "confirmed", "not_scored")
+                },
+                "total_evidence": 0,
+                "accepted_risk_count": 0,
+                "remediation_progress": {
+                    "open": 0,
+                    "triaged": 0,
+                    "remediated": 0,
+                    "false_positive": 0,
+                    "accepted_risk": 0,
+                    "remediation_rate": 0.0,
+                },
+            }
         assessment_filters = self._assessment_filters(
             date_from=date_from,
             date_to=date_to,
@@ -57,6 +106,7 @@ class DashboardRepository:
             assessment_type=assessment_type,
             assessment_status=assessment_status,
         )
+        assessment_filters.append(Assessment.workspace_id == workspace_id)
         finding_filters = [
             Assessment.id == Finding.assessment_id,
             *assessment_filters,
@@ -217,11 +267,25 @@ class DashboardRepository:
             "remediation_progress": remediation_progress,
         }
 
-    def recent_assessments(self, limit: int, offset: int) -> tuple[list[Assessment], int]:
-        total = int(self.db.scalar(select(func.count()).select_from(Assessment)) or 0)
+    def recent_assessments(
+        self,
+        limit: int,
+        offset: int,
+        workspace_id: UUID | None = None,
+    ) -> tuple[list[Assessment], int]:
+        if workspace_id is None:
+            return [], 0
+        filters = [Assessment.workspace_id == workspace_id]
+        total = int(
+            self.db.scalar(
+                select(func.count()).select_from(Assessment).where(*filters)
+            )
+            or 0
+        )
         rows = list(
             self.db.scalars(
                 select(Assessment)
+                .where(*filters)
                 .order_by(Assessment.created_at.desc(), Assessment.id.desc())
                 .limit(limit)
                 .offset(offset)
@@ -229,11 +293,25 @@ class DashboardRepository:
         )
         return rows, total
 
-    def recent_findings(self, limit: int, offset: int) -> tuple[list[Finding], int]:
-        total = int(self.db.scalar(select(func.count()).select_from(Finding)) or 0)
+    def recent_findings(
+        self,
+        limit: int,
+        offset: int,
+        workspace_id: UUID | None = None,
+    ) -> tuple[list[Finding], int]:
+        if workspace_id is None:
+            return [], 0
+        filters = [Finding.workspace_id == workspace_id]
+        total = int(
+            self.db.scalar(
+                select(func.count()).select_from(Finding).where(*filters)
+            )
+            or 0
+        )
         rows = list(
             self.db.scalars(
                 select(Finding)
+                .where(*filters)
                 .order_by(Finding.created_at.desc(), Finding.id.desc())
                 .limit(limit)
                 .offset(offset)
@@ -247,10 +325,13 @@ class DashboardRepository:
         granularity: str,
         date_from: datetime | None,
         date_to: datetime | None,
+        workspace_id: UUID | None = None,
     ) -> list[dict[str, object]]:
         period = {"day": "day", "week": "week", "month": "month"}[granularity]
-        assessment_filters = []
-        finding_filters = []
+        if workspace_id is None:
+            return []
+        assessment_filters = [Assessment.workspace_id == workspace_id]
+        finding_filters = [Finding.workspace_id == workspace_id]
         if date_from is not None:
             assessment_filters.append(Assessment.created_at >= date_from)
             finding_filters.append(Finding.created_at >= date_from)

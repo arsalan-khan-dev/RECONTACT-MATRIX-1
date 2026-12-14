@@ -85,6 +85,7 @@ def test_authorized_config_run_rejects_synthetic_fixture_overrides() -> None:
 def test_authorized_config_dispatch_payload_is_fixed_and_canonical() -> None:
     payload = authorized_config_run_payload(
         run_id=uuid4(),
+        workspace_id=uuid4(),
         plan_hash="a" * 64,
         hostname="example.org",
         correlation_id="config-run-001",
@@ -92,6 +93,7 @@ def test_authorized_config_dispatch_payload_is_fixed_and_canonical() -> None:
     )
     assert set(payload) == {
         "run_id",
+        "workspace_id",
         "plan_hash",
         "hostname",
         "correlation_id",
@@ -104,6 +106,7 @@ def test_authorized_config_dispatch_payload_is_fixed_and_canonical() -> None:
     with pytest.raises(ValueError):
         authorized_config_run_payload(
             run_id=uuid4(),
+            workspace_id=uuid4(),
             plan_hash="a" * 64,
             hostname="https://example.org/",
             correlation_id="config-run-002",

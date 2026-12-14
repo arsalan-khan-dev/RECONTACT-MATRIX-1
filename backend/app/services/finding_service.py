@@ -39,8 +39,14 @@ _ALLOWED_STATUS_TRANSITIONS: dict[FindingStatus, set[FindingStatus]] = {
 class FindingService:
     """Manages synthetic findings, risk classification, and admin-only risk acceptance."""
 
-    def __init__(self, db: Session, audit_service: AuditService | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        audit_service: AuditService | None = None,
+        workspace_id: UUID | None = None,
+    ) -> None:
         self.db = db
+        self.workspace_id = workspace_id
         self.assessments = AssessmentRepository(db)
         self.findings = FindingRepository(db)
         self.audit = audit_service or AuditService(db)
@@ -51,7 +57,10 @@ class FindingService:
 
     def get_finding(self, finding_id: UUID) -> Finding:
         """Fetch a finding or raise NotFoundError."""
-        finding = self.findings.get_by_id(finding_id)
+        finding = self.findings.get_by_id(
+            finding_id,
+            workspace_id=self.workspace_id,
+        )
         if finding is None:
             raise NotFoundError("Finding not found.")
         return finding
@@ -75,6 +84,7 @@ class FindingService:
     ) -> PaginatedFindingsResponse:
         """Return paginated synthetic findings matching optional filters."""
         items, total = self.findings.list_findings(
+            workspace_id=self.workspace_id,
             assessment_id=assessment_id,
             target_id=target_id,
             severity=severity,
@@ -93,12 +103,16 @@ class FindingService:
 
     def create_finding(self, assessment_id: UUID, payload: FindingCreate, actor: User) -> Finding:
         """Create a synthetic finding on a non-terminal assessment."""
-        assessment = self.assessments.get_by_id(assessment_id)
+        assessment = self.assessments.get_by_id(
+            assessment_id,
+            workspace_id=self.workspace_id,
+        )
         if assessment is None:
             raise NotFoundError("Assessment not found.")
         self._ensure_assessment_mutable(assessment.status)
 
         finding = self.findings.create(
+            workspace_id=self.workspace_id,
             assessment_id=assessment.id,
             target_id=assessment.target_id,
             title=payload.title,

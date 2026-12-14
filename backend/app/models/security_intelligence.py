@@ -71,6 +71,12 @@ class AssessmentAuthorization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Reviewed authorization reference associated with an assessment record."""
 
     __tablename__ = "assessment_authorizations"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         CheckConstraint("valid_until > valid_from", name="valid_window"),
         CheckConstraint(
@@ -82,7 +88,7 @@ class AssessmentAuthorization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "jsonb_typeof(evidence_metadata) = 'object' "
             "AND evidence_metadata ? 'type' "
             "AND evidence_metadata->>'type' IN "
-            "('authorization_letter', 'domain_control', 'contract') "
+            "('authorization_letter', 'domain_control', 'contract', 'local_fixture_consent') "
             "AND (evidence_metadata - ARRAY['type', 'sha256']::text[]) = '{}'::jsonb "
             "AND (NOT (evidence_metadata ? 'sha256') OR ("
             "jsonb_typeof(evidence_metadata->'sha256') = 'string' "
@@ -142,6 +148,12 @@ class FindingImportBatch(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Bounded structured finding import batch; raw payloads are not retained."""
 
     __tablename__ = "finding_import_batches"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
     assessment_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -171,6 +183,12 @@ class FindingSource(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Source lineage and deterministic fingerprint for normalized findings."""
 
     __tablename__ = "finding_sources"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         UniqueConstraint(
             "assessment_id",
@@ -213,6 +231,12 @@ class FindingScoreAssessment(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Append-only server-calculated CVSS v3.1 and confidence record."""
 
     __tablename__ = "finding_score_assessments"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         CheckConstraint("cvss_score >= 0 AND cvss_score <= 10", name="cvss_score_bounds"),
     )
@@ -242,6 +266,12 @@ class FindingIntelligenceRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Sanitized advisory-only analysis result; no raw prompt or external payload."""
 
     __tablename__ = "finding_intelligence_runs"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
     finding_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),
@@ -263,6 +293,12 @@ class FindingReviewItem(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Recommendation review record that has no execution or job relationship."""
 
     __tablename__ = "finding_review_items"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
     finding_id: Mapped[UUID] = mapped_column(
         PG_UUID(as_uuid=True),

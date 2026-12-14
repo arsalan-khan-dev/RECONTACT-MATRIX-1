@@ -68,6 +68,14 @@ const AUTHORIZED_CONFIG_RUN: AssessmentRunDetailRead = {
   adapter_id: "authorized.https-config.v1",
   target_hostname: "app.example.org",
 };
+const STALE_CONTROLLED_LOCAL_RUN: AssessmentRunDetailRead = {
+  ...RUN_DETAIL,
+  status: "running",
+  execution_mode: "controlled_local",
+  adapter_id: "controlled-local.metadata.v1",
+  local_fixture_id: "controlled_web_api_v1",
+  deadline_at: "2020-12-01T10:00:00Z",
+};
 
 const RUN_LIST: PaginatedAssessmentRunsResponse = {
   items: [RUN],
@@ -187,6 +195,38 @@ describe("Assessment run pages", () => {
     expect(screen.getAllByText("delivered")).toHaveLength(2);
     expect(screen.getByText(/not evidence that an assessment executed/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /dispatch|retry|approve|start/i })).not.toBeInTheDocument();
+  });
+
+  it("allows only an Admin to recover an expired controlled-local run through the audited API", async () => {
+    vi.spyOn(apiClient, "getAssessmentRun").mockResolvedValue(STALE_CONTROLLED_LOCAL_RUN);
+    vi.spyOn(apiClient, "listAssessmentRunEvents").mockResolvedValue(EVENT_LIST);
+    vi.spyOn(apiClient, "getRunDispatchStatus").mockResolvedValue(DISPATCH);
+    const recoverSpy = vi
+      .spyOn(apiClient, "recoverStaleAssessmentRun")
+      .mockResolvedValue({
+        ...STALE_CONTROLLED_LOCAL_RUN,
+        status: "failed",
+        failure_code: "worker_lost_after_deadline",
+      });
+    const user = userEvent.setup();
+
+    await renderWithAuth(<AssessmentRunDetailPage />, {
+      role: "admin",
+      routePath: "/runs/:runId",
+      initialEntries: ["/runs/run-1"],
+    });
+
+    const recoveryButton = await screen.findByRole("button", { name: "Recover expired run" });
+    await user.click(recoveryButton);
+    await waitFor(() => {
+      expect(recoverSpy).toHaveBeenCalledWith(
+        "run-1",
+        { reason: "Worker task exited after the controlled-local execution deadline." },
+      );
+    });
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Expired run marked failed after worker inactivity was verified.",
+    );
   });
 
   it("shows the approved hostname and keeps dispatch unavailable unless the server enables the adapter", async () => {

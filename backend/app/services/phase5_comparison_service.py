@@ -25,12 +25,21 @@ from app.services.audit_service import AuditService
 
 
 class ComparisonService:
-    def __init__(self, db: Session, audit_service: AuditService | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        audit_service: AuditService | None = None,
+        workspace_id: UUID | None = None,
+    ) -> None:
         self.db = db
+        self.workspace_id = workspace_id
         self.audit = audit_service or AuditService(db)
 
     def latest_snapshot(self, assessment_id: UUID) -> AssessmentSnapshot | None:
+        if self.workspace_id is None:
+            return None
         filters = [AssessmentSnapshot.assessment_id == assessment_id]
+        filters.append(AssessmentSnapshot.workspace_id == self.workspace_id)
         return self.db.scalar(
             select(AssessmentSnapshot)
             .where(*filters)
@@ -41,10 +50,18 @@ class ComparisonService:
         )
 
     def snapshot_detail(self, snapshot_id: UUID) -> AssessmentSnapshot | None:
-        return self.db.get(AssessmentSnapshot, snapshot_id)
+        if self.workspace_id is None:
+            return None
+        filters = [AssessmentSnapshot.id == snapshot_id]
+        filters.append(AssessmentSnapshot.workspace_id == self.workspace_id)
+        return self.db.scalar(select(AssessmentSnapshot).where(*filters))
 
     def list_snapshots(self, assessment_id: UUID) -> list[AssessmentSnapshot]:
-        if self.db.get(Assessment, assessment_id) is None:
+        if self.workspace_id is None:
+            raise NotFoundError("Assessment not found.")
+        assessment_filters = [Assessment.id == assessment_id]
+        assessment_filters.append(Assessment.workspace_id == self.workspace_id)
+        if self.db.scalar(select(Assessment).where(*assessment_filters)) is None:
             raise NotFoundError("Assessment not found.")
         return list(
             self.db.scalars(
@@ -74,20 +91,33 @@ class ComparisonService:
                 strict=True,
             )
             raise AuthorizationError("Viewer accounts cannot persist assessment comparisons.")
-        baseline = self.db.get(Assessment, payload.baseline_assessment_id)
-        current = self.db.get(Assessment, payload.current_assessment_id)
+        if self.workspace_id is None:
+            raise NotFoundError("Assessment not found.")
+        assessment_filters = [Assessment.workspace_id == self.workspace_id]
+        baseline = self.db.scalar(
+            select(Assessment).where(
+                Assessment.id == payload.baseline_assessment_id,
+                *assessment_filters,
+            )
+        )
+        current = self.db.scalar(
+            select(Assessment).where(
+                Assessment.id == payload.current_assessment_id,
+                *assessment_filters,
+            )
+        )
         if baseline is None or current is None:
             raise NotFoundError("Assessment not found.")
         if baseline.target_id != current.target_id and not payload.allow_cross_target:
             raise ConflictError("Cross-target comparison requires allow_cross_target=true.")
 
         baseline_snapshot = (
-            self.db.get(AssessmentSnapshot, payload.baseline_snapshot_id)
+            self.snapshot_detail(payload.baseline_snapshot_id)
             if payload.baseline_snapshot_id
             else self.latest_snapshot(baseline.id)
         )
         current_snapshot = (
-            self.db.get(AssessmentSnapshot, payload.current_snapshot_id)
+            self.snapshot_detail(payload.current_snapshot_id)
             if payload.current_snapshot_id
             else self.latest_snapshot(current.id)
         )
@@ -239,6 +269,16 @@ class ComparisonService:
             fingerprint, origin = key
             if key in matched_current:
                 continue
+            if not fingerprint:
+                classes["unmatched"] += 1
+                findings.append(
+                    {
+                        "fingerprint": fingerprint,
+                        "classification": "unmatched",
+                        "reason": "missing_fingerprint",
+                    }
+                )
+                continue
             if len(current_matches) != 1:
                 classes["unmatched"] += 1
                 findings.append(
@@ -278,6 +318,7 @@ class ComparisonService:
         comparison_id: UUID | None = None
         if payload.persist:
             comparison = AssessmentComparison(
+                workspace_id=self.workspace_id,
                 baseline_assessment_id=baseline.id,
                 current_assessment_id=current.id,
                 baseline_snapshot_id=baseline_snapshot.id,

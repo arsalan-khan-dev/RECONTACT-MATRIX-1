@@ -1,10 +1,10 @@
 """Business logic for the Milestone B1 assessment run governance foundation."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from urllib.parse import urlsplit
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -30,9 +30,13 @@ from app.models.scope_policy import (
     ScopePolicy,
     ScopePolicyStatus,
 )
-from app.models.security_intelligence import AssessmentAuthorization, AuthorizationStatus
+from app.models.security_intelligence import (
+    AssessmentAuthorization,
+    AuthorizationStatus,
+    OwnershipVerificationStatus,
+)
 from app.models.target import Target, TargetStatus
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.repositories.assessment_repository import AssessmentRepository
 from app.repositories.assessment_run_repository import AssessmentRunRepository
 from app.repositories.scope_policy_repository import ScopePolicyRepository
@@ -42,6 +46,7 @@ from app.schemas.assessment_run import (
     AssessmentRunCreate,
     AssessmentRunDetailRead,
     AssessmentRunRead,
+    AssessmentRunStaleRecoveryRequest,
     AssessmentRunSubmit,
     PaginatedAssessmentRunsResponse,
     PaginatedRunEventsResponse,
@@ -59,12 +64,21 @@ from app.services.assessment_adapters import (
 from app.services.audit_service import AuditService
 from app.services.authorized_config_contract import AUTHORIZED_CONFIG_ADAPTER_ID
 
+STALE_RUN_RECOVERY_GRACE = timedelta(seconds=60)
+STALE_RUN_RECOVERY_FAILURE_CODE = "worker_lost_after_deadline"
+
 
 class AssessmentRunService:
     """Create and govern pinned run plans with mode-specific authorization checks."""
 
-    def __init__(self, db: Session, audit_service: AuditService | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        audit_service: AuditService | None = None,
+        workspace_id: UUID | None = None,
+    ) -> None:
         self.db = db
+        self.workspace_id = workspace_id
         self.runs = AssessmentRunRepository(db)
         self.assessments = AssessmentRepository(db)
         self.targets = TargetRepository(db)
@@ -109,6 +123,7 @@ class AssessmentRunService:
         assessment: Assessment,
         *,
         target_hostname: str | None = None,
+        required_evidence_type: str | None = None,
     ) -> AssessmentAuthorization | None:
         statement = (
             select(AssessmentAuthorization)
@@ -133,8 +148,20 @@ class AssessmentRunService:
             valid_until = authorization.valid_until.astimezone(UTC)
             if not valid_from <= now < valid_until:
                 continue
-            if target_hostname is None:
+            if target_hostname is None and required_evidence_type is None:
                 return authorization
+            if target_hostname is None:
+                evidence_metadata = authorization.evidence_metadata or {}
+                if (
+                    authorization.ownership_verification_status
+                    == OwnershipVerificationStatus.VERIFIED
+                    and authorization.authorized_hostnames
+                    == [LOCAL_FIXTURE_SCOPE_IDENTIFIER.split(":", 1)[0]]
+                    and authorization.evidence_reference
+                    and evidence_metadata.get("type") == required_evidence_type
+                ):
+                    matching.append(authorization)
+                continue
             hostnames = authorization.authorized_hostnames or []
             if (
                 authorization.ownership_verification_status == "verified"
@@ -144,7 +171,9 @@ class AssessmentRunService:
             ):
                 matching.append(authorization)
 
-        if target_hostname is not None and len(matching) == 1:
+        if (
+            target_hostname is not None or required_evidence_type is not None
+        ) and len(matching) == 1:
             return matching[0]
 
         raise ConflictError(
@@ -163,8 +192,11 @@ class AssessmentRunService:
         policy: ScopePolicy,
         *,
         target_hostname: str | None = None,
+        required_evidence_type: str | None = None,
     ) -> tuple[Target, ScopePolicy, AssessmentAuthorization | None]:
-        target = self.targets.get_by_id_for_update(assessment.target_id)
+        target = self.targets.get_by_id_for_update(
+            assessment.target_id, workspace_id=assessment.workspace_id
+        )
         if target is None:
             raise ConflictError(
                 "Pinned target no longer exists.",
@@ -216,6 +248,7 @@ class AssessmentRunService:
         authorization = self._resolve_authorization(
             assessment,
             target_hostname=target_hostname,
+            required_evidence_type=required_evidence_type,
         )
         return target, policy, authorization
 
@@ -257,6 +290,20 @@ class AssessmentRunService:
                 raise ConflictError(
                     "The controlled-local adapter or fixture is not allowlisted.",
                     code="invalid_run_profile",
+                )
+            if (
+                authorization is None
+                or authorization.ownership_verification_status
+                != OwnershipVerificationStatus.VERIFIED
+                or authorization.authorized_hostnames
+                != [LOCAL_FIXTURE_SCOPE_IDENTIFIER.split(":", 1)[0]]
+                or (authorization.evidence_metadata or {}).get("type")
+                != "local_fixture_consent"
+            ):
+                raise ConflictError(
+                    "Controlled-local runs require independently approved consent for "
+                    "the fixed built-in fixture.",
+                    code="scope_authorization_denied",
                 )
             if LOCAL_FIXTURE_SCOPE_IDENTIFIER not in policy.allowed_lab_identifiers:
                 raise ConflictError(
@@ -322,10 +369,14 @@ class AssessmentRunService:
     def revalidate_run(
         self, run: AssessmentRun
     ) -> tuple[Target, ScopePolicy, AssessmentAuthorization | None]:
-        assessment = self.assessments.get_by_id_for_update(run.assessment_id)
+        assessment = self.assessments.get_by_id_for_update(
+            run.assessment_id, workspace_id=run.workspace_id
+        )
         if assessment is None:
             raise NotFoundError("Assessment not found.")
-        policy = self.policies.get_by_id_for_update(run.scope_policy_id)
+        policy = self.policies.get_by_id_for_update(
+            run.scope_policy_id, workspace_id=run.workspace_id
+        )
         if policy is None:
             raise ConflictError(
                 "Pinned scope policy no longer exists.",
@@ -336,6 +387,9 @@ class AssessmentRunService:
             assessment,
             policy,
             target_hostname=target_hostname,
+            required_evidence_type=(
+                "local_fixture_consent" if run.execution_mode == "controlled_local" else None
+            ),
         )
         if policy.id != run.scope_policy_id or policy.version != run.scope_policy_version:
             raise ConflictError(
@@ -460,7 +514,9 @@ class AssessmentRunService:
         )
 
     def _read(self, run: AssessmentRun) -> AssessmentRunRead:
-        assessment = self.assessments.get_by_id(run.assessment_id)
+        assessment = self.assessments.get_by_id(
+            run.assessment_id, workspace_id=run.workspace_id
+        )
         target_id = assessment.target_id if assessment else None
         assessment_name = assessment.name if assessment else None
         data = {
@@ -514,7 +570,9 @@ class AssessmentRunService:
         payload: AssessmentRunCreate,
         actor: User,
     ) -> AssessmentRun:
-        assessment = self.assessments.get_by_id_for_update(assessment_id)
+        assessment = self.assessments.get_by_id_for_update(
+            assessment_id, workspace_id=self.workspace_id
+        )
         if assessment is None:
             raise NotFoundError("Assessment not found.")
         if assessment.status not in (AssessmentStatus.APPROVED, AssessmentStatus.IN_PROGRESS):
@@ -523,7 +581,9 @@ class AssessmentRunService:
                 code="invalid_run_transition",
             )
 
-        policy = self.policies.get_by_id_for_update(assessment.scope_policy_id)
+        policy = self.policies.get_by_id_for_update(
+            assessment.scope_policy_id, workspace_id=self.workspace_id
+        )
         if policy is None:
             raise ConflictError(
                 "Assessment has no pinned scope policy.",
@@ -533,7 +593,9 @@ class AssessmentRunService:
             execution_mode = payload.execution_mode
             target_hostname = None
             if execution_mode == "authorized_config":
-                target_candidate = self.targets.get_by_id_for_update(assessment.target_id)
+                target_candidate = self.targets.get_by_id_for_update(
+                    assessment.target_id, workspace_id=self.workspace_id
+                )
                 if target_candidate is None:
                     raise ConflictError(
                         "Pinned target no longer exists.",
@@ -550,6 +612,9 @@ class AssessmentRunService:
                 assessment,
                 policy,
                 target_hostname=target_hostname,
+                required_evidence_type=(
+                    "local_fixture_consent" if execution_mode == "controlled_local" else None
+                ),
             )
             adapter_id = (
                 LOCAL_ADAPTER_ID
@@ -623,7 +688,9 @@ class AssessmentRunService:
         )
 
         idempotency_key = payload.idempotency_key or f"run-{uuid4().hex}"
-        existing = self.runs.get_by_idempotency_key(idempotency_key)
+        existing = self.runs.get_by_idempotency_key(
+            idempotency_key, workspace_id=self.workspace_id
+        )
         if existing is not None:
             if (
                 existing.assessment_id == assessment.id
@@ -656,8 +723,11 @@ class AssessmentRunService:
 
         correlation_id = get_correlation_id()
         now = datetime.now(UTC)
-        run_number = self.runs.get_max_run_number(assessment.id) + 1
+        run_number = self.runs.get_max_run_number(
+            assessment.id, workspace_id=self.workspace_id
+        ) + 1
         run = self.runs.create(
+            workspace_id=self.workspace_id,
             assessment_id=assessment.id,
             run_number=run_number,
             created_by=actor.id,
@@ -727,14 +797,16 @@ class AssessmentRunService:
         return run
 
     def get_run(self, run_id) -> AssessmentRun:
-        run = self.runs.get_by_id(run_id)
+        run = self.runs.get_by_id(run_id, workspace_id=self.workspace_id)
         if run is None:
             raise NotFoundError("Assessment run not found.")
         return run
 
     def get_run_detail(self, run_id) -> AssessmentRunDetailRead:
         run = self.get_run(run_id)
-        assessment = self.assessments.get_by_id(run.assessment_id)
+        assessment = self.assessments.get_by_id(
+            run.assessment_id, workspace_id=run.workspace_id
+        )
         target = assessment.target if assessment else None
         base = self._read(run)
         latest = self.runs.get_latest_approval(run.id)
@@ -759,6 +831,7 @@ class AssessmentRunService:
         offset: int = 0,
     ) -> PaginatedAssessmentRunsResponse:
         items, total = self.runs.list_runs(
+            workspace_id=self.workspace_id,
             assessment_id=assessment_id,
             target_id=target_id,
             status=status,
@@ -778,7 +851,7 @@ class AssessmentRunService:
         payload: AssessmentRunSubmit,
         actor: User,
     ) -> AssessmentRun:
-        run = self.runs.get_by_id_for_update(run_id)
+        run = self.runs.get_by_id_for_update(run_id, workspace_id=self.workspace_id)
         if run is None:
             raise NotFoundError("Assessment run not found.")
         self._check_stale(
@@ -851,7 +924,7 @@ class AssessmentRunService:
         payload: RunApprovalRequest,
         admin: User,
     ) -> AssessmentRun:
-        run = self.runs.get_by_id_for_update(run_id)
+        run = self.runs.get_by_id_for_update(run_id, workspace_id=self.workspace_id)
         if run is None:
             raise NotFoundError("Assessment run not found.")
         self._check_stale(
@@ -978,7 +1051,7 @@ class AssessmentRunService:
         payload: AssessmentRunCancellationRequest,
         actor: User,
     ) -> AssessmentRun:
-        run = self.runs.get_by_id_for_update(run_id)
+        run = self.runs.get_by_id_for_update(run_id, workspace_id=self.workspace_id)
         if run is None:
             raise NotFoundError("Assessment run not found.")
         if run.status in (
@@ -1041,6 +1114,167 @@ class AssessmentRunService:
                 "new_status": run.status.value,
                 "reason_length": len(payload.reason),
             },
+            strict=True,
+        )
+        self.db.refresh(run)
+        return run
+
+    def recover_stale_run(
+        self,
+        run_id: UUID,
+        payload: AssessmentRunStaleRecoveryRequest,
+        *,
+        admin: User,
+        worker_inactive: bool,
+    ) -> AssessmentRun:
+        if admin.role != UserRole.ADMIN:
+            raise AuthorizationError("Only administrators may recover stale runs.")
+        if not worker_inactive:
+            raise ConflictError(
+                "The controlled-local task is still active or queued.",
+                code="run_worker_active",
+            )
+
+        run = self.runs.get_by_id_for_update(run_id, workspace_id=self.workspace_id)
+        if run is None:
+            raise NotFoundError("Assessment run not found.")
+        if run.execution_mode != "controlled_local" or run.status != AssessmentRunStatus.RUNNING:
+            raise ConflictError(
+                "Only a running controlled-local fixture run can be recovered.",
+                code="invalid_run_recovery",
+            )
+
+        now = datetime.now(UTC)
+        if (
+            run.deadline_at is None
+            or run.deadline_at + STALE_RUN_RECOVERY_GRACE > now
+        ):
+            raise ConflictError(
+                "The run deadline and recovery grace period have not both expired.",
+                code="run_deadline_not_expired",
+            )
+
+        previous = run.status
+        run.status = AssessmentRunStatus.FAILED
+        run.failure_code = STALE_RUN_RECOVERY_FAILURE_CODE
+        run.completed_at = now
+        run.updated_at = now
+        run.revision += 1
+        run.result_summary = {
+            "status": "failed",
+            "failure_code": STALE_RUN_RECOVERY_FAILURE_CODE,
+            "execution_mode": run.execution_mode,
+            "adapter_id": run.adapter_id,
+            "provenance": "controlled_local_fixture",
+            "request_count": None,
+            "network_interaction": "unknown",
+            "result_persistence": "not_committed",
+            "recovered_at": now.isoformat(),
+        }
+        self.runs.save(run)
+        self._record_event(
+            run=run,
+            event_type="run.stale_recovered",
+            previous_status=previous,
+            new_status=run.status,
+            actor=admin,
+            payload={
+                "failure_code": STALE_RUN_RECOVERY_FAILURE_CODE,
+                "worker_inactive_confirmed": True,
+                "deadline_expired_seconds": int((now - run.deadline_at).total_seconds()),
+                "reason_length": len(payload.reason),
+            },
+        )
+        self.audit.record_event(
+            event_type="run.stale_recovered",
+            resource_type="assessment_run",
+            resource_id=str(run.id),
+            action="recover",
+            outcome=AuditOutcome.SUCCESS,
+            actor=admin,
+            correlation_id=run.correlation_id,
+            metadata={
+                "failure_code": STALE_RUN_RECOVERY_FAILURE_CODE,
+                "execution_mode": run.execution_mode,
+                "reason": payload.reason,
+            },
+            strict=True,
+        )
+        self.db.refresh(run)
+        return run
+
+    def pause_run(self, run_id, actor: User) -> AssessmentRun:
+        run = self.runs.get_by_id_for_update(run_id, workspace_id=self.workspace_id)
+        if run is None:
+            raise NotFoundError("Assessment run not found.")
+        if run.status not in (AssessmentRunStatus.RUNNING, AssessmentRunStatus.DISPATCHING):
+            raise ConflictError(
+                f"Cannot pause a run in {run.status.value} state.",
+                code="invalid_run_transition",
+            )
+        previous = run.status
+        now = datetime.now(UTC)
+        run.status = AssessmentRunStatus.PAUSED
+        run.paused_at = now
+        run.revision += 1
+        run.updated_at = now
+        self.runs.save(run)
+        self._record_event(
+            run=run,
+            event_type="run.paused",
+            previous_status=previous,
+            new_status=run.status,
+            actor=actor,
+            payload={"execution_mode": run.execution_mode},
+        )
+        self.audit.record_event(
+            event_type="run.paused",
+            resource_type="assessment_run",
+            resource_id=str(run.id),
+            action="pause",
+            outcome=AuditOutcome.SUCCESS,
+            actor=actor,
+            correlation_id=run.correlation_id,
+            metadata={"previous_status": previous.value, "execution_mode": run.execution_mode},
+            strict=True,
+        )
+        self.db.refresh(run)
+        return run
+
+    def resume_run(self, run_id, actor: User) -> AssessmentRun:
+        run = self.runs.get_by_id_for_update(run_id, workspace_id=self.workspace_id)
+        if run is None:
+            raise NotFoundError("Assessment run not found.")
+        if run.status != AssessmentRunStatus.PAUSED:
+            raise ConflictError(
+                f"Cannot resume a run in {run.status.value} state.",
+                code="invalid_run_transition",
+            )
+        self.revalidate_run(run)
+        previous = run.status
+        now = datetime.now(UTC)
+        run.status = AssessmentRunStatus.RUNNING
+        run.paused_at = None
+        run.revision += 1
+        run.updated_at = now
+        self.runs.save(run)
+        self._record_event(
+            run=run,
+            event_type="run.resumed",
+            previous_status=previous,
+            new_status=run.status,
+            actor=actor,
+            payload={"execution_mode": run.execution_mode},
+        )
+        self.audit.record_event(
+            event_type="run.resumed",
+            resource_type="assessment_run",
+            resource_id=str(run.id),
+            action="resume",
+            outcome=AuditOutcome.SUCCESS,
+            actor=actor,
+            correlation_id=run.correlation_id,
+            metadata={"previous_status": previous.value, "execution_mode": run.execution_mode},
             strict=True,
         )
         self.db.refresh(run)

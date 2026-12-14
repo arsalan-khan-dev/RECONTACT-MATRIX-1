@@ -1,6 +1,8 @@
 """API tests for synthetic fixture-only asset and OpenAPI inventory."""
 
 import json
+from datetime import UTC, datetime
+from uuid import uuid4
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -11,9 +13,13 @@ from app.models import (
     AssetImportBatch,
     AuditLog,
     DiscoveredAsset,
+    InventoryDocumentFormat,
+    InventoryOrigin,
     OpenApiImportBatch,
+    ProtocolInventoryImport,
     Target,
 )
+from app.schemas.protocol_inventory import ProtocolInventoryImportRead
 from tests.test_findings_and_evidence_api import _seed_assessment
 
 
@@ -39,6 +45,13 @@ openapi: 3.0.3
 info:
   title: Synthetic Inventory API
   version: 1.0.0
+security:
+  - FixtureBearer: []
+components:
+  securitySchemes:
+    FixtureBearer:
+      type: http
+      scheme: bearer
 servers:
   - url: https://must-not-be-contacted.invalid
 paths:
@@ -57,9 +70,36 @@ paths:
           in: query
           schema:
             type: integer
+      responses:
+        "200":
+          description: A local response schema
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: string
+        "401":
+          description: Authentication metadata
+        "403":
+          description: Access-control metadata
     post:
       operationId: createRecord
       summary: Create a synthetic record
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                label:
+                  type: string
+      responses:
+        "201":
+          description: Created
 """
     return template.replace("{summary}", summary)
 
@@ -163,6 +203,17 @@ def test_synthetic_asset_and_openapi_inventory_are_local_and_idempotent(
         "recordId",
         "page",
     ]
+    assert get_operation["auth_required"] is True
+    assert get_operation["security_schemes"] == [{"name": "FixtureBearer", "type": "http:bearer"}]
+    assert get_operation["documented_auth_responses"] == ["401", "403"]
+    assert get_operation["parameters"][0]["schema"] == {"type": "string"}
+    assert get_operation["response_schemas"][0]["schema"]["properties"]["items"]["items"] == {
+        "type": "string"
+    }
+    post_operation = next(item for item in operations.json()["items"] if item["method"] == "post")
+    assert post_operation["request_schemas"][0]["schema"]["properties"]["label"] == {
+        "type": "string"
+    }
 
     openapi_repeat = pg_client.post(
         f"/api/v1/assets/{asset_id}/openapi-imports",
@@ -250,3 +301,121 @@ def test_inventory_rejects_non_local_or_malformed_fixture_data(
     )
     assert no_assets.status_code == 200
     assert no_assets.json()["total"] == 0
+
+
+def test_protocol_fixture_import_persists_sanitized_inventory_and_static_findings(
+    pg_client: TestClient,
+    pg_session: Session,
+) -> None:
+    assessment, _, analyst_token, viewer_token = _seed_assessment(
+        pg_session, name="ProtocolInventory"
+    )
+    target = pg_session.get(Target, assessment.target_id)
+    assert target is not None
+    analyst_headers = {"Authorization": f"Bearer {analyst_token}"}
+    viewer_headers = {"Authorization": f"Bearer {viewer_token}"}
+    asset_import = pg_client.post(
+        f"/api/v1/targets/{target.id}/asset-imports",
+        headers=analyst_headers,
+        json={
+            "source_name": "protocol-assets",
+            "document_format": "json",
+            "document": _asset_document(),
+        },
+    )
+    assert asset_import.status_code == 201
+    asset_id = pg_client.get(
+        f"/api/v1/targets/{target.id}/assets",
+        headers=viewer_headers,
+    ).json()["items"][0]["id"]
+
+    fixture = {
+        "schema_version": 1,
+        "graphql_schema": ('"""fixture token=synthetic-marker""" type Query { status: String! }'),
+        "websocket_endpoints": [
+            {
+                "path": "/ws/events",
+                "transport": "ws",
+                "authentication": "not_declared",
+                "origin_policy": "wildcard",
+                "subprotocols": [],
+            }
+        ],
+    }
+    denied = pg_client.post(
+        f"/api/v1/assets/{asset_id}/protocol-fixture-imports",
+        headers=viewer_headers,
+        json={
+            "source_name": "protocol-fixture",
+            "document_format": "json",
+            "document": json.dumps(fixture),
+        },
+    )
+    assert denied.status_code == 403
+
+    imported = pg_client.post(
+        f"/api/v1/assets/{asset_id}/protocol-fixture-imports",
+        headers=analyst_headers,
+        json={
+            "source_name": "protocol-fixture",
+            "document_format": "json",
+            "document": json.dumps(fixture),
+        },
+    )
+    assert imported.status_code == 201
+    result = imported.json()
+    assert result["origin"] == "synthetic_fixture"
+    assert result["graphql_type_count"] == 1
+    assert result["graphql_field_count"] == 1
+    assert result["websocket_endpoint_count"] == 1
+    assert {item["rule_id"] for item in result["validation_findings"]} == {
+        "websocket.cleartext_transport_declared",
+        "websocket.authentication_not_declared",
+        "websocket.origin_policy_needs_review",
+    }
+    assert "synthetic-marker" not in str(result)
+
+    listed = pg_client.get(
+        f"/api/v1/targets/{target.id}/assets/{asset_id}/protocol-inventory-imports",
+        headers=viewer_headers,
+    )
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 1
+    assert pg_session.get(ProtocolInventoryImport, result["id"]) is not None
+    audit = pg_session.scalar(
+        select(AuditLog).where(AuditLog.event_type == "protocol_inventory.imported")
+    )
+    assert audit is not None
+    assert "synthetic-marker" not in str(audit.metadata_payload)
+    assert "graphql_schema" not in audit.metadata_payload
+
+
+def test_protocol_inventory_response_serializes_only_normalized_orm_fields() -> None:
+    now = datetime.now(UTC)
+    record = ProtocolInventoryImport(
+        id=uuid4(),
+        asset_id=uuid4(),
+        source_name="protocol-fixture",
+        document_format=InventoryDocumentFormat.JSON,
+        origin=InventoryOrigin.SYNTHETIC_FIXTURE,
+        document_sha256="a" * 64,
+        graphql_type_count=1,
+        graphql_field_count=1,
+        websocket_endpoint_count=0,
+        graphql_types=[
+            {
+                "name": "Query",
+                "kind": "object",
+                "fields": [{"name": "status", "type": "String!", "arguments": []}],
+            }
+        ],
+        websocket_endpoints=[],
+        validation_findings=[],
+        submitted_by=uuid4(),
+        created_at=now,
+        updated_at=now,
+    )
+
+    response = ProtocolInventoryImportRead.model_validate(record)
+    assert response.graphql_types[0].fields[0].name == "status"
+    assert not hasattr(response, "graphql_schema")

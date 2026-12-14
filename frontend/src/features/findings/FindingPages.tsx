@@ -306,6 +306,13 @@ function EvidenceCard({
             <Badge tone="info">{item.provenance.replaceAll("_", " ")}</Badge>
           </div>
           <p className="mt-2 text-xs text-text-secondary">{item.description}</p>
+          {(item.check_id || item.affected_url || item.observed_at) && (
+            <p className="mt-2 break-all text-[10px] text-text-muted">
+              {item.check_id ? `Check ${item.check_id}${item.check_version ? ` v${item.check_version}` : ""}` : "Check metadata unavailable"}
+              {item.affected_url ? ` · ${item.affected_url}` : ""}
+              {item.observed_at ? ` · ${new Date(item.observed_at).toLocaleString()}` : ""}
+            </p>
+          )}
           {item.integrity_hash && (
             <p className="mt-2 break-all font-mono text-[10px] text-text-muted">SHA-256 {item.integrity_hash}</p>
           )}
@@ -440,6 +447,13 @@ export function FindingDetailPage() {
               <p><span className="text-text-muted">Source profile:</span> <code>{finding.source_profile_id}</code></p>
               <p><span className="text-text-muted">Fixture:</span> <code>{finding.source_fixture_id}</code></p>
               <p><span className="text-text-muted">Fixture version:</span> {finding.source_fixture_version ?? "—"}</p>
+            </div>
+          )}
+          {(finding.check_id || finding.affected_url || finding.observed_at) && (
+            <div className="grid gap-3 text-xs sm:grid-cols-3">
+              <p><span className="text-text-muted">Check:</span> <code>{finding.check_id ?? "—"} {finding.check_version ? `v${finding.check_version}` : ""}</code></p>
+              <p><span className="text-text-muted">Affected URL:</span> <code className="break-all">{finding.affected_url ?? "—"}</code></p>
+              <p><span className="text-text-muted">Observed:</span> {finding.observed_at ? new Date(finding.observed_at).toLocaleString() : "—"}</p>
             </div>
           )}
           <div><h2 className="mb-1 text-xs font-medium text-text-muted">Description</h2><p className="whitespace-pre-wrap text-sm text-text-primary">{finding.description}</p></div>

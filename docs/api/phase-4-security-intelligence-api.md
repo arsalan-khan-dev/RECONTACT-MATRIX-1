@@ -62,14 +62,20 @@ and the finding must have attached evidence metadata. AI output cannot confirm a
 | Method | Route | Roles | Purpose |
 |---|---|---|---|
 | `POST` | `/findings/{finding_id}/intelligence-runs` | `admin`, `analyst` | Request an advisory record based on minimized, sanitized finding data. |
+| `POST` | `/findings/{finding_id}/gemini-assistance` | `admin`, `analyst` | Generate a Google Gemini-only explanation and remediation recommendation from stored finding, assessment, CVSS, and evidence data. |
+| `POST` | `/assessments/{assessment_id}/gemini-summary` | `admin`, `analyst` | Summarize the selected assessment and its stored findings (maximum 50 findings). |
 | `GET` | `/findings/{finding_id}/intelligence-runs` | Authenticated roles with finding access | List advisory runs. |
 | `GET` | `/intelligence-runs/{run_id}` | Authenticated roles with finding access | Retrieve a validated result and its provider provenance. |
 
 Results are advisory, preserve the original finding, and cannot change finding state, accept risk,
-alter scope, or initiate target interaction. Provider data is not sent to an external service by
-the local provider implementation. AI/provider behavior and availability must be stated by the
-runtime response; callers must not treat a local deterministic advisory as a large-language-model
-analysis.
+alter scope, or initiate target interaction. The Gemini endpoints send minimized existing records
+to Google's Gemini API; the response labels generated explanations separately from the unchanged
+application source records, which Gemini does not independently verify. The existing deterministic
+local advisory remains an offline, non-AI option. Gemini errors
+are returned through the standard API error envelope; missing configuration, exhausted keys,
+shared quota, provider outages, and malformed responses do not fabricate successful output. See
+the [Gemini integration guide](../guides/gemini-integration.md) for backend-only secrets,
+multi-key rotation, cooldowns, and shared quota behavior.
 
 ## Record-Only Review Queue
 
@@ -100,7 +106,7 @@ worker message, target request, or execution authority. Self-approval is not per
 ## Compatibility and Boundary
 
 Phase 1–3 routes, finding lifecycle, risk acceptance, and assessment `in_progress` semantics remain
-unchanged. No endpoint in this guide starts or stops an assessment run. No external AI provider is
-configured; the current provider is deterministic and local. Any future target-side
+unchanged. No endpoint in this guide starts or stops an assessment run. Google Gemini is the only
+external AI provider. Any future target-side
 capability requires a separately approved phase, verified authorization and scope enforcement,
 fixed safe profiles, bounded resource controls, cancellation, and activity auditing.

@@ -32,6 +32,7 @@ _SENSITIVE_VALUE_PATTERN = re.compile(
     r"\s*[:=]\s*\S+|\bbearer\s+[A-Za-z0-9._~+/-]+"
 )
 _AUTHORIZATION_EVIDENCE_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{2,119}$")
+_LOCAL_FIXTURE_AUTH_HOSTNAME = "controlled-fixture"
 
 
 class StrictSchema(BaseModel):
@@ -39,7 +40,12 @@ class StrictSchema(BaseModel):
 
 
 class AuthorizationEvidenceMetadata(StrictSchema):
-    type: Literal["authorization_letter", "domain_control", "contract"]
+    type: Literal[
+        "authorization_letter",
+        "domain_control",
+        "contract",
+        "local_fixture_consent",
+    ]
     sha256: str | None = Field(default=None, pattern="^[A-Fa-f0-9]{64}$")
 
     @field_validator("sha256")
@@ -78,17 +84,25 @@ class AuthorizationCreate(StrictSchema):
             )
         return cleaned
 
-    @field_validator("authorized_hostnames")
-    @classmethod
-    def normalize_hostnames(cls, values: list[str]) -> list[str]:
-        return normalize_exact_hostnames(values, min_items=1)
-
     @model_validator(mode="after")
     def validate_window(self) -> "AuthorizationCreate":
         if self.valid_from.tzinfo is None or self.valid_until.tzinfo is None:
             raise ValueError("Authorization dates must include a timezone.")
         if self.valid_until <= self.valid_from:
             raise ValueError("valid_until must be later than valid_from.")
+        if self.evidence_metadata.type == "local_fixture_consent":
+            if self.authorized_hostnames != [_LOCAL_FIXTURE_AUTH_HOSTNAME]:
+                raise ValueError(
+                    "Local fixture consent must name only the built-in controlled fixture."
+                )
+            if not self.evidence_reference:
+                raise ValueError(
+                    "Local fixture consent requires a reference to the user's approval."
+                )
+        else:
+            self.authorized_hostnames = normalize_exact_hostnames(
+                self.authorized_hostnames, min_items=1
+            )
         return self
 
 
@@ -147,6 +161,10 @@ class FindingImportRecord(StrictSchema):
     category: str = Field(min_length=2, max_length=100)
     severity: FindingSeverity
     affected_component: str = Field(min_length=1, max_length=255)
+    check_id: str | None = Field(default=None, min_length=2, max_length=120)
+    check_version: str | None = Field(default=None, min_length=1, max_length=32)
+    affected_url: str | None = Field(default=None, min_length=1, max_length=2048)
+    observed_at: datetime | None = None
     description: str = Field(min_length=5, max_length=4000)
     remediation_guidance: str = Field(min_length=5, max_length=4000)
     cvss_vector: str | None = Field(default=None, max_length=100)
@@ -215,6 +233,10 @@ class EvidenceImportRecord(StrictSchema):
     evidence_reference: str = Field(min_length=2, max_length=64)
     evidence_type: EvidenceType
     description: str = Field(min_length=3, max_length=2000)
+    check_id: str | None = Field(default=None, min_length=2, max_length=120)
+    check_version: str | None = Field(default=None, min_length=1, max_length=32)
+    affected_url: str | None = Field(default=None, min_length=1, max_length=2048)
+    observed_at: datetime | None = None
     generate_integrity_hash: bool = True
 
     @field_validator("evidence_reference")
@@ -339,6 +361,7 @@ class IntelligenceRunRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    workspace_id: UUID | None = None
     finding_id: UUID
     provider: str
     status: str
@@ -346,6 +369,22 @@ class IntelligenceRunRead(BaseModel):
     result: dict[str, object]
     is_advisory: bool
     created_at: datetime
+
+
+class GeminiAssessmentSummaryRead(BaseModel):
+    workspace_id: UUID | None = None
+    provider: Literal["google-gemini", "local-rule-based-advisory-v1"]
+    status: Literal["completed"]
+    is_advisory: bool
+    assessment_id: UUID
+    finding_count: int
+    summary: str
+    explanation: str
+    suggested_remediation: str
+    severity_explanation: str
+    assessment_summary: str
+    source_records: dict[str, object]
+    explanation_notice: str
 
 
 class ReviewItemCreate(StrictSchema):

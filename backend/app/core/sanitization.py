@@ -89,7 +89,10 @@ def _sanitize_value(value: Any, *, depth: int, max_depth: int) -> Any:
 
 
 def sanitize_mapping(
-    data: dict[str, Any], *, max_depth: int = MAX_METADATA_DEPTH
+    data: dict[str, Any],
+    *,
+    max_depth: int = MAX_METADATA_DEPTH,
+    max_bytes: int | None = MAX_METADATA_BYTES,
 ) -> dict[str, Any]:
     """Recursively sanitize a dictionary for safe logging or audit persistence."""
     sanitized = _sanitize_value(data, depth=0, max_depth=max_depth)
@@ -101,10 +104,10 @@ def sanitize_mapping(
     except (TypeError, ValueError):
         return {"_truncated": True, "reason": "unserializable_metadata"}
 
-    if len(encoded.encode("utf-8")) > MAX_METADATA_BYTES:
+    if max_bytes is not None and len(encoded.encode("utf-8")) > max_bytes:
         return {
             "_truncated": True,
             "reason": "metadata_size_limit_exceeded",
-            "max_bytes": MAX_METADATA_BYTES,
+            "max_bytes": max_bytes,
         }
     return sanitized

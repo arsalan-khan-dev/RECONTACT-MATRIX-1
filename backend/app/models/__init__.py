@@ -1,5 +1,7 @@
 """SQLAlchemy ORM models."""
 
+from sqlalchemy.orm import configure_mappers
+
 from app.models.assessment import Assessment, AssessmentStatus, AssessmentType
 from app.models.assessment_history import (
     AssessmentComparison,
@@ -23,6 +25,7 @@ from app.models.finding import (
     RiskPriority,
 )
 from app.models.finding_evidence import EvidenceType, FindingEvidence
+from app.models.protocol_inventory import ProtocolInventoryImport
 from app.models.reporting import ReportArtifact, ReportRecord
 from app.models.run_dispatch import (
     RunDispatchAttempt,
@@ -63,7 +66,19 @@ from app.models.synthetic_inventory import (
     OpenApiImportBatch,
 )
 from app.models.target import Target, TargetStatus, TargetType
+from app.models.target_credential import TargetCredential
 from app.models.user import User, UserRole
+from app.models.workspace import (
+    Workspace,
+    WorkspaceMembership,
+    WorkspaceMembershipStatus,
+    WorkspaceStatus,
+)
+from app.models.workspace_constraints import register_workspace_constraints
+
+# Resolve ORM joins before adding database-only composite tenant constraints.
+configure_mappers()
+register_workspace_constraints()
 
 __all__ = [
     "Assessment",
@@ -106,6 +121,7 @@ __all__ = [
     "ScopePolicy",
     "ScopePolicyStatus",
     "Target",
+    "TargetCredential",
     "TargetStatus",
     "TargetType",
     "User",
@@ -124,4 +140,9 @@ __all__ = [
     "InventoryDocumentFormat",
     "InventoryOrigin",
     "OpenApiImportBatch",
+    "ProtocolInventoryImport",
+    "Workspace",
+    "WorkspaceMembership",
+    "WorkspaceMembershipStatus",
+    "WorkspaceStatus",
 ]

@@ -72,12 +72,18 @@ class RunDispatchService:
         db: Session,
         audit_service: AuditService | None = None,
         settings: Settings | None = None,
+        workspace_id: UUID | None = None,
     ) -> None:
         self.db = db
+        self.workspace_id = workspace_id
         self.audit = audit_service or AuditService(db)
         self.runs = AssessmentRunRepository(db)
         self.dispatches = RunDispatchRepository(db)
-        self.governance = AssessmentRunService(db=db, audit_service=self.audit)
+        self.governance = AssessmentRunService(
+            db=db,
+            audit_service=self.audit,
+            workspace_id=workspace_id,
+        )
         self.settings = settings or get_settings()
 
     def _check_dispatch_boundary(
@@ -160,7 +166,10 @@ class RunDispatchService:
         )
 
     def _get_run_for_update(self, run_id: UUID) -> AssessmentRun:
-        run = self.runs.get_by_id_for_update(run_id)
+        run = self.runs.get_by_id_for_update(
+            run_id,
+            workspace_id=self.workspace_id,
+        )
         if run is None:
             raise NotFoundError("Assessment run not found.")
         return run
@@ -205,6 +214,11 @@ class RunDispatchService:
     def _validate_approval_and_scope(self, run: AssessmentRun) -> None:
         approval = self.runs.get_latest_approval(run.id)
         now = datetime.now(UTC)
+        if run.workspace_id is None:
+            raise ConflictError(
+                "Run workspace ownership is required before dispatch.",
+                code="workspace_ownership_missing",
+            )
         if (
             run.status not in (AssessmentRunStatus.APPROVED, AssessmentRunStatus.QUEUED)
             or approval is None
@@ -376,7 +390,9 @@ class RunDispatchService:
         request_correlation_id: str,
         action: str,
     ) -> RunDispatchResponse | None:
-        existing = self.dispatches.get_attempt_by_idempotency_key(idempotency_key)
+        existing = self.dispatches.get_attempt_by_idempotency_key(
+            idempotency_key, workspace_id=self.workspace_id
+        )
         if existing is None:
             return None
         outbox = self.dispatches.get_outbox_by_id(existing.outbox_id)
@@ -531,6 +547,7 @@ class RunDispatchService:
             task_name = SYNTHETIC_RUN_TASK_NAME
             payload_json = synthetic_run_payload(
                 run_id=run.id,
+                workspace_id=run.workspace_id,
                 plan_hash=run.plan_hash,
                 profile_id=run.profile_id,
                 profile_version=run.profile_version,
@@ -541,6 +558,7 @@ class RunDispatchService:
             task_name = LOCAL_TASK_NAME
             payload_json = controlled_local_run_payload(
                 run_id=run.id,
+                workspace_id=run.workspace_id,
                 plan_hash=run.plan_hash,
                 fixture_id=run.local_fixture_id or "",
                 correlation_id=run.correlation_id,
@@ -550,6 +568,7 @@ class RunDispatchService:
             task_name = AUTHORIZED_CONFIG_TASK_NAME
             payload_json = authorized_config_run_payload(
                 run_id=run.id,
+                workspace_id=run.workspace_id,
                 plan_hash=run.plan_hash,
                 hostname=run.target_hostname or "",
                 correlation_id=run.correlation_id,
@@ -561,6 +580,7 @@ class RunDispatchService:
                 code="adapter_unavailable",
             )
         outbox = self.dispatches.create_outbox(
+            workspace_id=run.workspace_id,
             run_id=run.id,
             task_name=task_name,
             plan_hash=run.plan_hash,
@@ -573,6 +593,7 @@ class RunDispatchService:
             requested_by=actor.id,
         )
         self.dispatches.create_attempt(
+            workspace_id=run.workspace_id,
             outbox_id=outbox.id,
             attempt_number=1,
             request_type=RunDispatchRequestType.INITIAL,
@@ -619,7 +640,7 @@ class RunDispatchService:
         return self._response(run, outbox)
 
     def get_status(self, run_id: UUID) -> RunDispatchResponse:
-        run = self.runs.get_by_id(run_id)
+        run = self.runs.get_by_id(run_id, workspace_id=self.workspace_id)
         if run is None:
             raise NotFoundError("Assessment run not found.")
         outbox = self.dispatches.get_outbox_for_run(run.id)
@@ -719,6 +740,7 @@ class RunDispatchService:
         now = datetime.now(UTC)
         next_attempt_number = outbox.attempt_count + 1
         attempt = self.dispatches.create_attempt(
+            workspace_id=run.workspace_id,
             outbox_id=outbox.id,
             attempt_number=next_attempt_number,
             request_type=RunDispatchRequestType.RETRY,

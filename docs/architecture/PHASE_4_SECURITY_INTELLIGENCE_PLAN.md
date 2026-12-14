@@ -6,6 +6,11 @@
 scoped Phase 4 work was verified against isolated local services. This does not establish production
 readiness or authorize target interaction; the full Compose deployment was not tested.
 
+**Gemini integration update:** Security Intelligence now has optional Google Gemini-only finding
+assistance and assessment summaries. Numbered backend environment keys rotate on key-specific
+limits; shared project/account quota blocks the full key ring. The deterministic local advisory is
+retained as a separate non-AI fallback. Mocked tests do not establish live Gemini connectivity.
+
 The original [ReconTact Matrix Project Proposal.docx](../ReconTact%20Matrix%20Project%20Proposal.docx)
 is the primary source for product intent. It describes an integrated, explicitly authorized
 Web and REST API assessment platform, including scope management, assessment data collection,
@@ -70,7 +75,7 @@ inputs are:
 | Explicit authorization and scope enforcement (§3.1) | Target attestation and scope metadata exist; decisions are simulated. | Specify the future authorization record and scope-gate contract; do not claim real traffic is governed yet. |
 | Reconnaissance and asset inventory (§3.2) | No crawler, asset inventory, or endpoint inventory. | Define adapter/data contracts; execution and collection remain out of Phase 4. |
 | Web/API assessment (§§3.3–3.4) | No assessment engine, worker, or target interaction. | Keep these behind future safe adapter interfaces and a separate Phase 5 approval gate. |
-| AI security intelligence (§3.5) | No provider or analysis records. | Add a production-capable provider boundary and advisory record workflow; test adapters may be mocked. |
+| AI security intelligence (§3.5) | Gemini-based advisory assistance is optional and configured only on the backend; local deterministic advisory remains available. | Use the Gemini endpoints and multi-key limits described in the integration/API guides. |
 | Human oversight (§3.6) | Assessment review exists but authorizes no test; no finding recommendation queue. | Add record-only recommendation review. Approval never dispatches work. |
 | Normalization, CVSS, confidence, evidence (§3.7) | Synthetic Phase 3 records only; no CVSS/confidence/source lineage. | Support synthetic and authorized sanitized imports, versioned normalization, CVSS v3.1, and confidence. |
 | Reporting and history (§3.7) | No export or cross-assessment comparison. | Keep professional reports and history in Phase 6. |
@@ -269,7 +274,8 @@ RBAC, pagination/error conventions, correlation IDs, and strict auditing.
 | `GET /finding-import-batches/{id}` | Retrieve saved total, created, and linked counts; invalid rows reject the whole request. |
 | `GET /findings/{id}/sources` | Retrieve provenance and source lineage. |
 | `GET /findings/{id}/scores` / `POST /findings/{id}/scores` | Read history or submit a vector/confidence assessment; server calculates CVSS. |
-| `GET /findings/{id}/intelligence-runs` / `POST /findings/{id}/intelligence-runs` | Read or request advisory-only analysis using sanitized input; development uses local rules and production fails closed without an explicit provider. |
+| `GET /findings/{id}/intelligence-runs` / `POST /findings/{id}/intelligence-runs` | Read or request the retained record-only deterministic advisory. |
+| `POST /findings/{id}/gemini-assistance` / `POST /assessments/{id}/gemini-summary` | Optional Google Gemini-only analysis of stored finding and assessment records. |
 | `GET /intelligence-runs/{id}` | Retrieve a validated advisory result with provenance and limitations. |
 | `POST /findings/{id}/review-items` | Submit a bounded recommendation for review as a record. |
 | `GET /review-items` / `GET /review-items/{id}` | List/filter and retrieve review records. |
@@ -489,7 +495,7 @@ verification phase are complete for this scope. No milestone authorizes target i
 | **M1 — Contracts and authorization foundation** | Implemented as typed authorization/context records and additive schema design; context checks are records only and do not authorize traffic. |
 | **M2 — Authorized record ingestion** | Implemented for bounded structured finding/evidence metadata, source lineage, normalization, origin-separated exact deduplication, and audit. Backend API tests passed. |
 | **M3 — CVSS and confidence** | Implemented server-side for CVSS v3.1 and separate confidence records; known-vector tests passed. |
-| **M4 — AI provider boundary** | Typed provider protocol and local rule-based advisory implemented. Production fails closed until an external provider is explicitly selected/configured. |
+| **M4 — AI provider boundary** | Local rule-based advisory is retained; Google Gemini is the only external AI provider and is enabled only with backend environment keys. |
 | **M5 — Human review records** | Implemented with admin decisions, rationale, self-approval prevention, and audit; backend tests passed and decisions have no execution side effects. |
 | **M6 — Frontend workflows** | Authorization records, structured import, provenance, scores/advisories, and review queue UI implemented; frontend tests and focused browser role checks passed. |
 | **M7 — Integration handoff** | Backend (50 passed) and frontend (31 passed) suites, migration checks, TypeScript check, production build, and dependency audit passed. Browser auth/RBAC workflows and PostgreSQL/Redis health passed using isolated services. Full Compose deployment and production readiness were not assessed. |

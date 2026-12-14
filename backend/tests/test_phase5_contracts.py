@@ -147,7 +147,14 @@ def test_report_artifact_store_round_trip_and_cleanup(tmp_path: Path) -> None:
     root = tmp_path / "p0-report-store-test"
     store = ReportArtifactStore(str(root))
     report_id = UUID("00000000-0000-0000-0000-000000000123")
-    key = store.save(report_id, b"persistent-report-artifact", "application/json")
+    workspace_id = UUID("00000000-0000-0000-0000-000000000124")
+    key = store.save(
+        report_id,
+        b"persistent-report-artifact",
+        "application/json",
+        workspace_id=workspace_id,
+    )
+    assert key.startswith(f"{workspace_id}/{report_id}/")
     assert store.load(key) == b"persistent-report-artifact"
     store.delete(key)
     assert not (root / str(report_id)).exists()

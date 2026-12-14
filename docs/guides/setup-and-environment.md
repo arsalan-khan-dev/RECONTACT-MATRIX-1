@@ -18,7 +18,16 @@
    python -c "import secrets; print(secrets.token_urlsafe(48))"
    ```
 
-3. Generate a separate Redis password:
+3. Generate the separate AES-256 target-credential vault key:
+   ```bash
+   python -c "import base64, secrets; print(base64.urlsafe_b64encode(secrets.token_bytes(32)).decode())"
+   ```
+   Set `TARGET_CREDENTIALS_ENCRYPTION_KEY` only through protected runtime configuration in
+   production. Keep it separate from the database and its backups. Production startup fails if
+   this key is missing or malformed. See the [Target credential vault guide](target-credential-vault.md)
+   for access, audit, backup, and key-rotation limitations.
+
+4. Generate a separate Redis password:
    ```bash
    python -c "import secrets; print(secrets.token_urlsafe(48))"
    ```
@@ -29,7 +38,7 @@
    `CELERY_RESULT_BACKEND` into both backend and worker. If connecting outside Compose, use the
    same password in those three URLs.
 
-4. Set both `POSTGRES_PASSWORD` and the matching password inside `DATABASE_URL` in `.env`:
+5. Set both `POSTGRES_PASSWORD` and the matching password inside `DATABASE_URL` in `.env`:
    - `JWT_SECRET_KEY`: Random 32+ char string (must not contain `CHANGE_ME`).
    - `REDIS_PASSWORD`: Random URL-safe secret (must not contain the example placeholder).
    - `POSTGRES_PASSWORD`: Strong local dev database password.
@@ -37,6 +46,15 @@
    - `ALLOW_DEV_REGISTRATION`: `true` for local dev account creation via `/api/v1/auth/register` (set `false` outside dev).
 
 > **Security Rule:** `.env` is ignored by `.gitignore`. Never commit `.env` or real credentials.
+
+### Optional Gemini Assistance
+
+Gemini features are optional and configured only in the backend environment. Set `GEMINI_API_KEY_1`
+and optionally `GEMINI_API_KEY_2`, `GEMINI_API_KEY_3`, etc. in `.env` or the deployment secrets
+manager. The backend discovers any numbered keys automatically. Set `GEMINI_MODEL` if you need a
+different supported Gemini model. No key is required to run other application features; local
+deterministic advisory records remain available. See the [Gemini integration guide](gemini-integration.md)
+for key rotation, shared quota behavior, and error handling.
 
 ## Running with Docker Compose
 
@@ -123,6 +141,12 @@ project again. Do not point recovery commands at the authoritative Compose proje
 ```bash
 docker compose --env-file .env -f deploy/docker-compose.yml exec \
   -e TEST_DATABASE_URL="$DATABASE_URL" backend pytest
+```
+
+Gemini-specific tests use mocked responses and make no provider requests:
+```powershell
+Set-Location backend
+..\.venv\Scripts\python.exe -m pytest tests\test_gemini_service.py tests\test_config.py
 ```
 
 ### Frontend Tests & Typecheck

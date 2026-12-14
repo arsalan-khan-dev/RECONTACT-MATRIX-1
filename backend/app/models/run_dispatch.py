@@ -56,6 +56,12 @@ class RunDispatchOutbox(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Durable, single-run queue envelope; it never executes the run."""
 
     __tablename__ = "run_dispatch_outbox"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         UniqueConstraint("run_id", name="uq_run_dispatch_outbox_run"),
         CheckConstraint(
@@ -132,13 +138,23 @@ class RunDispatchAttempt(UUIDPrimaryKeyMixin, Base):
     """Idempotent request/delivery history for one outbox envelope."""
 
     __tablename__ = "run_dispatch_attempts"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         UniqueConstraint(
             "outbox_id",
             "attempt_number",
             name="uq_run_dispatch_attempts_number",
         ),
-        UniqueConstraint("idempotency_key", name="uq_run_dispatch_attempts_idempotency_key"),
+        UniqueConstraint(
+            "workspace_id",
+            "idempotency_key",
+            name="uq_run_dispatch_attempts_workspace_idempotency_key",
+        ),
         CheckConstraint("attempt_number BETWEEN 1 AND 5", name="attempt_number_bounds"),
         CheckConstraint(
             "length(idempotency_key) BETWEEN 8 AND 128",

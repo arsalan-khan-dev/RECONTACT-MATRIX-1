@@ -20,6 +20,10 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "The request failed.";
 }
 
+function resultRecord(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null ? value as Record<string, unknown> : null;
+}
+
 export function FindingIntelligencePanel({ findingId }: { findingId: string }) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -31,6 +35,7 @@ export function FindingIntelligencePanel({ findingId }: { findingId: string }) {
   const [recommendation, setRecommendation] = useState<ReviewRecommendation>("manual_review");
   const [summary, setSummary] = useState("");
   const [actionError, setActionError] = useState<unknown>(null);
+  const [geminiError, setGeminiError] = useState<unknown>(null);
 
   const scoresQuery = useQuery({
     queryKey: ["finding-scores", findingId],
@@ -68,6 +73,11 @@ export function FindingIntelligencePanel({ findingId }: { findingId: string }) {
     onSuccess: async () => { setActionError(null); await refresh(); },
     onError: setActionError,
   });
+  const geminiMutation = useMutation({
+    mutationFn: () => apiClient.createGeminiFindingAssistance(findingId),
+    onSuccess: async () => { setGeminiError(null); await refresh(); },
+    onError: setGeminiError,
+  });
   const reviewMutation = useMutation({
     mutationFn: (run?: IntelligenceRunRead) => apiClient.createFindingReviewItem(findingId, {
       recommendation_type: recommendation,
@@ -95,8 +105,8 @@ export function FindingIntelligencePanel({ findingId }: { findingId: string }) {
     <Card>
       <CardHeader>
         <div>
-          <CardTitle>CVSS, Confidence & Advisory</CardTitle>
-          <p className="mt-1 text-xs text-text-secondary">CVSS v3.1 is calculated by the server; advisory analysis is local, deterministic, and non-executing.</p>
+          <CardTitle>CVSS, Confidence & AI Assistance</CardTitle>
+          <p className="mt-1 text-xs text-text-secondary">Gemini explains only existing finding, assessment, and evidence records. Recorded source data remains separate from generated interpretation.</p>
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -141,32 +151,60 @@ export function FindingIntelligencePanel({ findingId }: { findingId: string }) {
           ) : <p className="text-xs text-text-secondary">No CVSS/confidence assessments have been recorded.</p>}
         <div className="border-t border-border pt-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div><h3 className="text-xs font-medium text-text-primary">Advisory analysis</h3><p className="mt-1 text-xs text-text-secondary">The current provider is a deterministic local rule set; no external AI provider or target access is configured.</p></div>
-            {canWrite && <Button size="sm" variant="secondary" loading={advisoryMutation.isPending} onClick={() => advisoryMutation.mutate()}>Generate local advisory</Button>}
+            <div><h3 className="text-xs font-medium text-text-primary">Finding explanation</h3><p className="mt-1 text-xs text-text-secondary">Gemini requests are advisory only; they cannot run scans or change assessments.</p></div>
+            {canWrite && <div className="flex flex-wrap gap-2">
+              <Button size="sm" loading={geminiMutation.isPending} onClick={() => geminiMutation.mutate()}>Generate Gemini assistance</Button>
+              <Button size="sm" variant="secondary" loading={advisoryMutation.isPending} onClick={() => advisoryMutation.mutate()}>Generate local advisory</Button>
+            </div>}
           </div>
+          {geminiError ? <div className="mt-3"><ErrorState title="Gemini Unavailable" message={errorText(geminiError)} /></div> : null}
           {runsQuery.isLoading ? <p role="status" className="mt-3 text-xs text-text-secondary">Loading advisory records...</p> :
             runsQuery.data?.length ? (
               <div className="mt-3 space-y-3">
-                {runsQuery.data.map((run: IntelligenceRunRead) => (
-                  <div key={run.id} className="rounded border border-border bg-surface p-3">
-                    <div className="flex flex-wrap justify-between gap-2 text-xs"><span>{run.provider}</span><Badge tone="info">Advisory only</Badge></div>
-                    <pre className="mt-2 whitespace-pre-wrap break-words text-xs text-text-secondary">{JSON.stringify(run.result, null, 2)}</pre>
-                    {canWrite && run.id === latestRun?.id && (
-                      <div className="mt-3 space-y-2 border-t border-border pt-3">
-                        <label className="block space-y-1 text-xs text-text-secondary">
-                          Create a human-review item linked to this advisory
-                          <select className={fieldClass} value={recommendation} onChange={(event) => setRecommendation(event.target.value as ReviewRecommendation)}>
-                            <option value="manual_review">Manual review</option>
-                            <option value="consider_remediation">Consider remediation</option>
-                            <option value="collect_synthetic_evidence">Collect synthetic evidence</option>
-                          </select>
-                        </label>
-                        <textarea className={`${fieldClass} min-h-16`} minLength={5} maxLength={1000} placeholder="Summarize the recommendation for human review" value={summary} onChange={(event) => setSummary(event.target.value)} />
-                        <Button size="sm" disabled={summary.trim().length < 5} loading={reviewMutation.isPending} onClick={() => reviewMutation.mutate(run)}>Submit for human review</Button>
-                      </div>
-                    )}
-                  </div>
-                ))}
+                {runsQuery.data.map((run: IntelligenceRunRead) => {
+                  const result = resultRecord(run.result);
+                  return (
+                    <div key={run.id} className="rounded border border-border bg-surface p-3">
+                      <div className="flex flex-wrap justify-between gap-2 text-xs"><span>{run.provider}</span><Badge tone="info">{run.status ?? "Advisory only"}</Badge></div>
+                      {run.provider === "google-gemini" && result ? (
+                        <div className="mt-3 space-y-3">
+                          <section className="rounded border border-border p-3">
+                            <h4 className="text-xs font-medium text-text-primary">Existing source records</h4>
+                            <pre className="mt-2 whitespace-pre-wrap break-words text-xs text-text-secondary">{JSON.stringify(result.source_records, null, 2)}</pre>
+                          </section>
+                          <section className="rounded border border-brand/30 bg-brand/5 p-3">
+                            <h4 className="text-xs font-medium text-text-primary">Gemini-generated explanation</h4>
+                            <p className="mt-1 text-xs text-text-secondary">{String(result.explanation_notice ?? "AI-generated; not independently verified.")}</p>
+                            <dl className="mt-3 space-y-2 text-xs text-text-secondary">
+                              {(["summary", "explanation", "severity_explanation", "suggested_remediation", "assessment_summary"] as const).map((field) => (
+                                <div key={field}>
+                                  <dt className="font-medium capitalize text-text-primary">{field.replaceAll("_", " ")}</dt>
+                                  <dd className="mt-0.5 whitespace-pre-wrap">{String(result[field] ?? "")}</dd>
+                                </div>
+                              ))}
+                            </dl>
+                          </section>
+                        </div>
+                      ) : (
+                        <pre className="mt-2 whitespace-pre-wrap break-words text-xs text-text-secondary">{JSON.stringify(run.result, null, 2)}</pre>
+                      )}
+                      {canWrite && run.id === latestRun?.id && (
+                        <div className="mt-3 space-y-2 border-t border-border pt-3">
+                          <label className="block space-y-1 text-xs text-text-secondary">
+                            Create a human-review item linked to this advisory
+                            <select className={fieldClass} value={recommendation} onChange={(event) => setRecommendation(event.target.value as ReviewRecommendation)}>
+                              <option value="manual_review">Manual review</option>
+                              <option value="consider_remediation">Consider remediation</option>
+                              <option value="collect_synthetic_evidence">Collect synthetic evidence</option>
+                            </select>
+                          </label>
+                          <textarea className={`${fieldClass} min-h-16`} minLength={5} maxLength={1000} placeholder="Summarize the recommendation for human review" value={summary} onChange={(event) => setSummary(event.target.value)} />
+                          <Button size="sm" disabled={summary.trim().length < 5} loading={reviewMutation.isPending} onClick={() => reviewMutation.mutate(run)}>Submit for human review</Button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             ) : <p className="mt-3 text-xs text-text-secondary">No advisory runs have been recorded.</p>}
         </div>

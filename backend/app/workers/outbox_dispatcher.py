@@ -83,9 +83,11 @@ class OutboxDispatcher:
         dispatched = 0
         failed = 0
         retried = 0
-        governance = RunDispatchService(self.db)
-
         for row in rows:
+            governance = RunDispatchService(
+                self.db,
+                workspace_id=row.workspace_id,
+            )
             try:
                 task_name = validate_task_name(row.task_name)
             except ValueError:
@@ -98,6 +100,10 @@ class OutboxDispatcher:
                 continue
 
             try:
+                if row.workspace_id is not None:
+                    run = self.db.get(AssessmentRun, row.run_id)
+                    if run is None or run.workspace_id != row.workspace_id:
+                        raise ValueError("Dispatch outbox workspace does not match its run.")
                 if task_name == HEALTH_TASK_NAME:
                     payload = health_payload(row.correlation_id)
                 elif task_name == SYNTHETIC_RUN_TASK_NAME:
@@ -113,6 +119,7 @@ class OutboxDispatcher:
                         or payload["correlation_id"] != row.correlation_id
                         or payload["correlation_id"] != run.correlation_id
                         or payload["attempt_number"] != row.attempt_count
+                        or payload["workspace_id"] != str(run.workspace_id)
                     ):
                         raise ValueError("Synthetic dispatch payload does not match its run.")
                 elif task_name == LOCAL_TASK_NAME:
@@ -129,6 +136,7 @@ class OutboxDispatcher:
                         or payload["correlation_id"] != row.correlation_id
                         or payload["correlation_id"] != run.correlation_id
                         or payload["attempt_number"] != row.attempt_count
+                        or payload["workspace_id"] != str(run.workspace_id)
                     ):
                         raise ValueError(
                             "Controlled-local dispatch payload does not match its run."
@@ -146,6 +154,7 @@ class OutboxDispatcher:
                         or payload["correlation_id"] != row.correlation_id
                         or payload["correlation_id"] != run.correlation_id
                         or payload["attempt_number"] != row.attempt_count
+                        or payload["workspace_id"] != str(run.workspace_id)
                     ):
                         raise ValueError(
                             "Authorized configuration dispatch payload does not match its run."

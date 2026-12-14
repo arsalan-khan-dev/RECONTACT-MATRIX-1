@@ -19,6 +19,7 @@ def _service_for(assessment: SimpleNamespace, monkeypatch: pytest.MonkeyPatch):
     persisted: dict[str, SimpleNamespace] = {}
     audit_events: list[dict[str, object]] = []
     actor = SimpleNamespace(id=uuid4())
+    workspace_id = uuid4()
 
     def create_finding(_repository, **values):
         now = datetime.now(UTC)
@@ -53,12 +54,12 @@ def _service_for(assessment: SimpleNamespace, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         AssessmentRepository,
         "get_by_id_for_update",
-        lambda _repository, _assessment_id: assessment,
+        lambda _repository, _assessment_id, *, workspace_id: assessment,
     )
     monkeypatch.setattr(
         FindingRepository,
         "list_profile_fixtures",
-        lambda _repository, _assessment_id, _profile_id, fixture_ids: [
+        lambda _repository, _assessment_id, _profile_id, fixture_ids, *, workspace_id: [
             persisted[fixture_id] for fixture_id in fixture_ids if fixture_id in persisted
         ],
     )
@@ -68,7 +69,11 @@ def _service_for(assessment: SimpleNamespace, monkeypatch: pytest.MonkeyPatch):
         def record_event(self, **event):
             audit_events.append(event)
 
-    service = SyntheticProfileService(db=object(), audit_service=AuditStub())
+    service = SyntheticProfileService(
+        db=object(),
+        audit_service=AuditStub(),
+        workspace_id=workspace_id,
+    )
     return service, actor, persisted, audit_events
 
 

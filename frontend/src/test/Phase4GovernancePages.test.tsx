@@ -76,6 +76,40 @@ describe("Phase 4 authorization and review workflows", () => {
     ));
   });
 
+  it("binds local-fixture consent to the fixed built-in hostname", async () => {
+    vi.spyOn(apiClient, "listAssessmentAuthorizations").mockResolvedValue([]);
+    const createSpy = vi.spyOn(apiClient, "createAssessmentAuthorization").mockResolvedValue({
+      ...PENDING_AUTHORIZATION,
+      authorized_hostnames: ["controlled-fixture"],
+      evidence_metadata: { type: "local_fixture_consent", sha256: undefined },
+    });
+    await renderWithAuth(<AuthorizationRecordsPanel assessmentId="assessment-1" />, {
+      role: "analyst",
+      routePath: "/authorization",
+      initialEntries: ["/authorization"],
+    });
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Authorization reference"), "LOCAL-CONSENT-01");
+    await user.type(screen.getByLabelText("Evidence reference (identifier only)"), "USER-APPROVAL-01");
+    await user.selectOptions(screen.getByLabelText("Evidence type"), "local_fixture_consent");
+    expect(screen.getByText("controlled-fixture")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Authorized hostnames (comma- or newline-separated)")).not.toBeInTheDocument();
+    await user.type(screen.getByLabelText("Authorized party"), "ReconTact built-in fixture");
+    await user.type(screen.getByLabelText("Purpose"), "Bounded read-only fixture assessment");
+    await user.type(screen.getByLabelText("Valid from"), "2026-12-14T16:00");
+    await user.type(screen.getByLabelText("Valid until"), "2026-12-21T00:00");
+    await user.click(screen.getByRole("button", { name: "Add pending record" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledWith(
+      "assessment-1",
+      expect.objectContaining({
+        authorization_reference: "LOCAL-CONSENT-01",
+        evidence_reference: "USER-APPROVAL-01",
+        authorized_hostnames: ["controlled-fixture"],
+        evidence_metadata: { type: "local_fixture_consent" },
+      }),
+    ));
+  });
+
   it("allows a different admin to review a pending authorization record", async () => {
     vi.spyOn(apiClient, "listAssessmentAuthorizations").mockResolvedValue([PENDING_AUTHORIZATION]);
     const reviewSpy = vi.spyOn(apiClient, "reviewAuthorization").mockResolvedValue({

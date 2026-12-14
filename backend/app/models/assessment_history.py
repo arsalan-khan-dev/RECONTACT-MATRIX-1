@@ -28,6 +28,12 @@ class ComparisonFindingClass(StrEnum):
 
 class AssessmentSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "assessment_snapshots"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         UniqueConstraint(
             "assessment_id", "snapshot_version", name="uq_assessment_snapshot_version"
@@ -65,6 +71,12 @@ class AssessmentSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class AssessmentFindingSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "assessment_finding_snapshots"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         CheckConstraint(
             "origin IN ('synthetic_fixture', 'authorized_import', 'unknown', 'legacy')",
@@ -99,6 +111,10 @@ class AssessmentFindingSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     execution_mode: Mapped[str] = mapped_column(
         String(32), nullable=False, default="synthetic", server_default="synthetic"
     )
+    check_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    check_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    affected_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     cvss_vector: Mapped[str | None] = mapped_column(String(100), nullable=True)
     cvss_score: Mapped[float | None] = mapped_column(nullable=True)
     cvss_severity: Mapped[str | None] = mapped_column(String(16), nullable=True)
@@ -111,6 +127,12 @@ class AssessmentFindingSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class AssessmentComparison(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "assessment_comparisons"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         CheckConstraint("length(result_hash) = 64", name="comparison_result_hash_length"),
     )

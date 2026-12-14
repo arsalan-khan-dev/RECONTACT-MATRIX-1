@@ -4,7 +4,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/Ca
 import { DataTable, type TableColumn } from "../../components/ui/DataTable";
 import { ErrorState, EmptyState } from "../../components/ui/States";
 import { Badge } from "../../components/ui/Badge";
-import { apiClient } from "../../lib/apiClient";
+import { PermissionDenied } from "../../components/ui/PermissionDenied";
+import { ApiClientError, apiClient } from "../../lib/apiClient";
 import type { AssessmentHistoryRead, AssessmentSnapshotRead } from "../../types/phase5";
 
 export function AssessmentHistoryPage() {
@@ -59,6 +60,9 @@ export function AssessmentHistoryDetailPage() {
     { key: "hash", header: "Source hash", render: (row) => <span className="font-mono text-xs">{row.source_hash.slice(0, 16)}...</span> },
   ];
   if (detailQuery.isError) {
+    if (detailQuery.error instanceof ApiClientError && detailQuery.error.status === 403) {
+      return <PermissionDenied message="You do not have permission to view this assessment history." />;
+    }
     return <ErrorState message={detailQuery.error instanceof Error ? detailQuery.error.message : "Unable to load assessment history"} onRetry={() => detailQuery.refetch()} />;
   }
   const assessment = detailQuery.data?.assessment as Record<string, unknown> | undefined;

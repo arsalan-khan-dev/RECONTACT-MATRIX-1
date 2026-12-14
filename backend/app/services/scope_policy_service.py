@@ -27,15 +27,21 @@ from app.services.audit_service import AuditService
 class ScopePolicyService:
     """Manages scope policy drafts, versioning, admin review, revocation, and disablement."""
 
-    def __init__(self, db: Session, audit_service: AuditService | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        audit_service: AuditService | None = None,
+        workspace_id: UUID | None = None,
+    ) -> None:
         self.db = db
+        self.workspace_id = workspace_id
         self.targets = TargetRepository(db)
         self.policies = ScopePolicyRepository(db)
         self.audit = audit_service or AuditService(db)
 
     def get_policy(self, policy_id: UUID) -> ScopePolicy:
         """Fetch a scope policy or raise NotFoundError."""
-        policy = self.policies.get_by_id(policy_id)
+        policy = self.policies.get_by_id(policy_id, workspace_id=self.workspace_id)
         if policy is None:
             raise NotFoundError("Scope policy not found.")
         return policy
@@ -44,20 +50,28 @@ class ScopePolicyService:
         self, target_id: UUID, *, limit: int = 50, offset: int = 0
     ) -> list[ScopePolicy]:
         """List all scope policy versions for a target."""
-        if self.targets.get_by_id(target_id) is None:
+        if self.targets.get_by_id(target_id, workspace_id=self.workspace_id) is None:
             raise NotFoundError("Target not found.")
-        return self.policies.list_for_target(target_id, limit=limit, offset=offset)
+        return self.policies.list_for_target(
+            target_id,
+            workspace_id=self.workspace_id,
+            limit=limit,
+            offset=offset,
+        )
 
     def create_draft(self, target_id: UUID, payload: ScopePolicyCreate, actor: User) -> ScopePolicy:
         """Create a new pending_review/draft ScopePolicy version for a target."""
-        target = self.targets.get_by_id(target_id)
+        target = self.targets.get_by_id(target_id, workspace_id=self.workspace_id)
         if target is None:
             raise NotFoundError("Target not found.")
         if target.status == TargetStatus.ARCHIVED:
             raise ConflictError("Cannot create scope policies for an archived target.")
 
-        next_version = self.policies.get_max_version_for_target(target_id) + 1
+        next_version = self.policies.get_max_version_for_target(
+            target_id, workspace_id=self.workspace_id
+        ) + 1
         policy = self.policies.create(
+            workspace_id=self.workspace_id,
             target_id=target_id,
             version=next_version,
             allowed_lab_identifiers=payload.allowed_lab_identifiers,
@@ -136,7 +150,9 @@ class ScopePolicyService:
         self, policy_id: UUID, payload: ScopePolicyReviewRequest, admin: User
     ) -> ScopePolicy:
         """Admin-only review to approve (and optionally activate) or reject a draft."""
-        policy = self.policies.get_by_id_for_update(policy_id)
+        policy = self.policies.get_by_id_for_update(
+            policy_id, workspace_id=self.workspace_id
+        )
         if policy is None:
             raise NotFoundError("Scope policy not found.")
         if payload.expected_updated_at is not None:
@@ -221,7 +237,9 @@ class ScopePolicyService:
 
         policy.authorization_status = ScopeAuthorizationStatus.APPROVED
         if payload.activate:
-            self.policies.disable_active_for_target(policy.target_id)
+            self.policies.disable_active_for_target(
+                policy.target_id, workspace_id=self.workspace_id
+            )
             policy.policy_status = ScopePolicyStatus.ACTIVE
 
         self.policies.save(policy)
@@ -244,7 +262,11 @@ class ScopePolicyService:
 
     def revoke_policy(self, policy_id: UUID, reason: str, actor: User) -> ScopePolicy:
         """Immediately revoke authorization and disable the scope policy."""
-        policy = self.get_policy(policy_id)
+        policy = self.policies.get_by_id_for_update(
+            policy_id, workspace_id=self.workspace_id
+        )
+        if policy is None:
+            raise NotFoundError("Scope policy not found.")
         if policy.authorization_status == ScopeAuthorizationStatus.REVOKED:
             raise ConflictError("Scope policy is already revoked.")
 
@@ -276,7 +298,11 @@ class ScopePolicyService:
         self, policy_id: UUID, actor: User, reason: str | None = None
     ) -> ScopePolicy:
         """Disable an active scope policy without revoking its historical approval."""
-        policy = self.get_policy(policy_id)
+        policy = self.policies.get_by_id_for_update(
+            policy_id, workspace_id=self.workspace_id
+        )
+        if policy is None:
+            raise NotFoundError("Scope policy not found.")
         if policy.policy_status != ScopePolicyStatus.ACTIVE:
             raise ConflictError("Only active scope policies can be disabled.")
 

@@ -27,7 +27,9 @@
 - Phase 4 Security Intelligence API: [phase-4-security-intelligence-api.md](docs/api/phase-4-security-intelligence-api.md)
 - Phase 5 Dashboard, History, and Reports API: [phase-5-dashboard-history-reports-api.md](docs/api/phase-5-dashboard-history-reports-api.md)
 - Setup & Environment Guide: [setup-and-environment.md](docs/guides/setup-and-environment.md)
+- Google Gemini API Integration: [gemini-integration.md](docs/guides/gemini-integration.md)
 - Production Deployment Foundation: [production-deployment.md](docs/guides/production-deployment.md)
+- Scheduled Assessment Governance (design only): [scheduled-assessment-governance.md](docs/architecture/scheduled-assessment-governance.md)
 - Database Design: [database-design.md](docs/architecture/database-design.md)
 - Development Roadmap: [roadmap.md](docs/roadmap.md)
 
@@ -78,11 +80,30 @@ boundaries and deployment limitations.
 See [Controlled-local assessment guide](docs/guides/controlled-local-assessment.md) for workflow
 details and limitations.
 
+## Workspace and Static REST Assessment
+
+Workspace ownership is implemented as a partial, explicit backend boundary. Send
+`X-Workspace-ID` for authenticated workspace operations. The backend independently validates
+active membership and workspace role; frontend selection is not authorization.
+
+The API assessment page supports local OpenAPI JSON import and deterministic static fixture
+assessment. Static findings distinguish configuration evidence, inferred risks, and unverified
+runtime behavior. It makes no live HTTP requests and must not be interpreted as proof of a
+runtime vulnerability.
+
 ## Project Structure
 
 - `backend/` — FastAPI application, PostgreSQL-backed SQLAlchemy models and Alembic migrations, authenticated APIs for governance and provenance-aware finding records, strict audit logging, and `pytest` tests.
 - `frontend/` — React + TypeScript + Vite + Tailwind CSS workbench, React Router, TanStack Query, React Hook Form + Zod, Recharts risk summaries, and Vitest tests.
 - `deploy/` — Docker Compose development environment (`docker-compose.yml`).
 - `docs/` — Preserved project proposal, Phase 0–3 plans and reports, in-progress Phase 4 plan and API guide, proposal gap analysis, architecture specs, guides, and roadmap.
+
+## Completion and Handover
+
+- [Project Completion Report](docs/PROJECT_COMPLETION_REPORT.md)
+- [User Run and Operation Manual](docs/USER_RUN_AND_OPERATION_MANUAL.md)
+- [Requirements Traceability](docs/REQUIREMENTS_TRACEABILITY.md)
+- [Environment Setup Report](docs/ENVIRONMENT_SETUP_REPORT.md)
+- [Final Acceptance Checklist](docs/FINAL_ACCEPTANCE_CHECKLIST.md)
 
 # RECONTACT-MATRIX-1

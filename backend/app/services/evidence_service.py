@@ -45,8 +45,14 @@ def compute_canonical_integrity_hash(
 class EvidenceService:
     """Manages inert, sanitized synthetic evidence metadata linked to findings."""
 
-    def __init__(self, db: Session, audit_service: AuditService | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        audit_service: AuditService | None = None,
+        workspace_id: UUID | None = None,
+    ) -> None:
         self.db = db
+        self.workspace_id = workspace_id
         self.findings = FindingRepository(db)
         self.evidence = EvidenceRepository(db)
         self.audit = audit_service or AuditService(db)
@@ -57,7 +63,10 @@ class EvidenceService:
 
     def get_evidence(self, evidence_id: UUID) -> FindingEvidence:
         """Fetch an evidence record or raise NotFoundError."""
-        item = self.evidence.get_by_id(evidence_id)
+        item = self.evidence.get_by_id(
+            evidence_id,
+            workspace_id=self.workspace_id,
+        )
         if item is None:
             raise NotFoundError("Evidence metadata record not found.")
         return item
@@ -66,7 +75,10 @@ class EvidenceService:
         self, finding_id: UUID, payload: EvidenceCreate, actor: User
     ) -> FindingEvidence:
         """Attach sanitized synthetic evidence metadata to a finding."""
-        finding = self.findings.get_by_id(finding_id)
+        finding = self.findings.get_by_id(
+            finding_id,
+            workspace_id=self.workspace_id,
+        )
         if finding is None:
             raise NotFoundError("Finding not found.")
         self._ensure_parent_mutable(finding.assessment.status)
@@ -76,7 +88,14 @@ class EvidenceService:
                 "with its source result."
             )
 
-        if self.evidence.get_by_finding_and_ref(finding_id, payload.evidence_reference) is not None:
+        if (
+            self.evidence.get_by_finding_and_ref(
+                finding_id,
+                payload.evidence_reference,
+                workspace_id=self.workspace_id,
+            )
+            is not None
+        ):
             raise ConflictError(
                 "An evidence record with this reference already exists for this finding."
             )
@@ -95,6 +114,7 @@ class EvidenceService:
         try:
             with self.db.begin_nested():
                 item = self.evidence.create(
+                    workspace_id=self.workspace_id,
                     finding_id=finding.id,
                     evidence_reference=payload.evidence_reference,
                     evidence_type=payload.evidence_type,

@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   backend:
     runs-on: ubuntu-latest
@@ -11,21 +14,21 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_DB: recontact_matrix
+          POSTGRES_DB: rtm_acceptance_20261207_2147
           POSTGRES_USER: recontact_app
           POSTGRES_PASSWORD: ci_password
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U recontact_app -d recontact_matrix"
+          --health-cmd "pg_isready -U recontact_app -d rtm_acceptance_20261207_2147"
           --health-interval 10s
           --health-timeout 5s
           --health-retries 10
     env:
       APP_ENV: test
       JWT_SECRET_KEY: ci-only-signing-key-over-32-characters-long
-      DATABASE_URL: postgresql+psycopg://recontact_app:ci_password@127.0.0.1:5432/recontact_matrix
-      TEST_DATABASE_URL: postgresql+psycopg://recontact_app:ci_password@127.0.0.1:5432/recontact_matrix
+      DATABASE_URL: postgresql+psycopg://recontact_app:ci_password@127.0.0.1:5432/rtm_acceptance_20261207_2147
+      TEST_DATABASE_URL: postgresql+psycopg://recontact_app:ci_password@127.0.0.1:5432/rtm_acceptance_20261207_2147
       REDIS_URL: redis://127.0.0.1:6379/0
       QUEUE_REQUIRE_REDIS: false
     steps:

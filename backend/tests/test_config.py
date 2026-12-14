@@ -1,5 +1,8 @@
 """Configuration validation unit tests."""
 
+import re
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
@@ -12,6 +15,7 @@ def test_settings_accepts_valid_configuration(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.delenv("ALLOW_DEV_REGISTRATION", raising=False)
     settings = Settings(
         _env_file=None,
+        APP_ENV="development",
         JWT_SECRET_KEY=TEST_JWT_SECRET,
         DATABASE_URL="postgresql+psycopg://user:pass@localhost:5432/recontact",
         CORS_ORIGINS="http://localhost:5173, http://127.0.0.1:5173",
@@ -82,3 +86,18 @@ def test_production_settings_reject_wildcard_cors_and_relative_report_storage() 
             REDIS_URL="redis://redis:6379/0",
             REPORT_STORAGE_DIR="storage/reports",
         )
+
+
+def test_migration_revision_ids_fit_alembic_version_column() -> None:
+    """Every migration revision ID must fit the PostgreSQL varchar(32) column."""
+    versions_dir = Path(__file__).resolve().parents[1] / "alembic" / "versions"
+    revision_pattern = re.compile(r'^revision:\s*str\s*=\s*"([^"]+)"', re.MULTILINE)
+
+    revision_ids = [
+        match.group(1)
+        for path in versions_dir.glob("*.py")
+        for match in revision_pattern.finditer(path.read_text(encoding="utf-8"))
+    ]
+
+    assert revision_ids
+    assert all(len(revision_id) <= 32 for revision_id in revision_ids)
