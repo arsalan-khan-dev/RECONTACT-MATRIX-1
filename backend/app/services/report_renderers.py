@@ -165,7 +165,8 @@ Affected URL: {{ finding.affected_url | e }} |
 Observed: {{ finding.observed_at | e }}</p>
 {% endif %}
 {% if finding.get('cvss_score') is not none %}
-<p>CVSS v{{ finding.cvss_version | e }}: {{ finding.cvss_score | e }} ({{ finding.cvss_severity | e }})</p>
+<p>CVSS v{{ finding.cvss_version | e }}: {{ finding.cvss_score | e }} ({{
+finding.cvss_severity | e }})</p>
 {% endif %}
 {% if finding.confidence %}
 <p>Confidence: {{ finding.confidence | e }}</p>

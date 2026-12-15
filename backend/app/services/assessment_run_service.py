@@ -63,6 +63,11 @@ from app.services.assessment_adapters import (
 )
 from app.services.audit_service import AuditService
 from app.services.authorized_config_contract import AUTHORIZED_CONFIG_ADAPTER_ID
+from app.services.authorized_live_contract import (
+    AUTHORIZED_LIVE_ADAPTER_ID,
+    AUTHORIZED_LIVE_MODE,
+)
+from app.services.universal_assessment_modules import UNIVERSAL_MODULES
 
 STALE_RUN_RECOVERY_GRACE = timedelta(seconds=60)
 STALE_RUN_RECOVERY_FAILURE_CODE = "worker_lost_after_deadline"
@@ -100,6 +105,7 @@ class AssessmentRunService:
         profile_id,
         profile_version,
         synthetic_fixture_id,
+        selected_modules: list[str] | None = None,
     ) -> str:
         payload = {
             "assessment_id": str(assessment_id),
@@ -115,6 +121,8 @@ class AssessmentRunService:
             "profile_version": profile_version,
             "synthetic_fixture_id": synthetic_fixture_id,
         }
+        if selected_modules is not None:
+            payload["selected_modules"] = selected_modules
         canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -193,6 +201,7 @@ class AssessmentRunService:
         *,
         target_hostname: str | None = None,
         required_evidence_type: str | None = None,
+        allow_http_target: bool = False,
     ) -> tuple[Target, ScopePolicy, AssessmentAuthorization | None]:
         target = self.targets.get_by_id_for_update(
             assessment.target_id, workspace_id=assessment.workspace_id
@@ -234,10 +243,18 @@ class AssessmentRunService:
             )
         if target_hostname is not None:
             try:
-                current_hostname = self._https_homepage_hostname(target.base_url)
+                current_hostname = (
+                    self._live_target_hostname(target.base_url)
+                    if allow_http_target
+                    else self._https_homepage_hostname(target.base_url)
+                )
             except ValueError as exc:
                 raise ConflictError(
-                    "Authorized configuration runs require a fixed HTTPS homepage.",
+                    (
+                        "Authorized live runs require a valid HTTP/HTTPS target URL."
+                        if allow_http_target
+                        else "Authorized configuration runs require a fixed HTTPS homepage."
+                    ),
                     code="scope_authorization_denied",
                 ) from exc
             if current_hostname != target_hostname:
@@ -266,6 +283,18 @@ class AssessmentRunService:
             or parsed.hostname is None
         ):
             raise ValueError("Target must identify only an HTTPS homepage on port 443.")
+        return normalize_exact_hostname(parsed.hostname)
+
+    @staticmethod
+    def _live_target_hostname(base_url: str) -> str:
+        parsed = urlsplit(base_url.strip())
+        if (
+            parsed.scheme.casefold() not in ("http", "https")
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.hostname is None
+        ):
+            raise ValueError("Target must identify a valid http:// or https:// URL.")
         return normalize_exact_hostname(parsed.hostname)
 
     @staticmethod
@@ -357,6 +386,33 @@ class AssessmentRunService:
                     code="scope_authorization_denied",
                 )
             return
+        if execution_mode == AUTHORIZED_LIVE_MODE:
+            if adapter_id != AUTHORIZED_LIVE_ADAPTER_ID or local_fixture_id is not None:
+                raise ConflictError(
+                    "The authorized live adapter is not allowlisted.",
+                    code="adapter_unavailable",
+                )
+            if not target_hostname:
+                raise ConflictError(
+                    "The authorized target hostname is missing.",
+                    code="scope_authorization_denied",
+                )
+            if authorization is None or authorization.ownership_verification_status != "verified":
+                raise ConflictError(
+                    "A reviewer-verified domain authorization is required.",
+                    code="scope_authorization_denied",
+                )
+            if target_hostname not in (authorization.authorized_hostnames or []):
+                raise ConflictError(
+                    "The hostname is not on the authorization allowlist.",
+                    code="scope_authorization_denied",
+                )
+            if target_hostname not in (policy.allowed_hostnames or []):
+                raise ConflictError(
+                    "The hostname is not on the pinned scope allowlist.",
+                    code="scope_authorization_denied",
+                )
+            return
         if execution_mode == "authorized_architecture":
             if adapter_id != AUTHORIZED_ADAPTER_ID or local_fixture_id is not None:
                 raise ConflictError(
@@ -382,7 +438,11 @@ class AssessmentRunService:
                 "Pinned scope policy no longer exists.",
                 code="scope_authorization_denied",
             )
-        target_hostname = run.target_hostname if run.execution_mode == "authorized_config" else None
+        target_hostname = (
+            run.target_hostname
+            if run.execution_mode in ("authorized_config", AUTHORIZED_LIVE_MODE)
+            else None
+        )
         target, policy, authorization = self._revalidate_scope(
             assessment,
             policy,
@@ -390,6 +450,7 @@ class AssessmentRunService:
             required_evidence_type=(
                 "local_fixture_consent" if run.execution_mode == "controlled_local" else None
             ),
+            allow_http_target=(run.execution_mode == AUTHORIZED_LIVE_MODE),
         )
         if policy.id != run.scope_policy_id or policy.version != run.scope_policy_version:
             raise ConflictError(
@@ -407,6 +468,19 @@ class AssessmentRunService:
             except ValueError as exc:
                 raise ConflictError(
                     "The target is no longer a valid HTTPS homepage.",
+                    code="scope_authorization_denied",
+                ) from exc
+            if current_hostname != run.target_hostname:
+                raise ConflictError(
+                    "The target hostname changed after the run was pinned.",
+                    code="scope_authorization_denied",
+                )
+        elif run.execution_mode == AUTHORIZED_LIVE_MODE:
+            try:
+                current_hostname = self._live_target_hostname(target.base_url)
+            except ValueError as exc:
+                raise ConflictError(
+                    "The target is no longer a valid HTTP/HTTPS URL.",
                     code="scope_authorization_denied",
                 ) from exc
             if current_hostname != run.target_hostname:
@@ -537,6 +611,7 @@ class AssessmentRunService:
                 "execution_mode",
                 "adapter_id",
                 "local_fixture_id",
+                "selected_modules",
                 "target_hostname",
                 "profile_id",
                 "profile_version",
@@ -608,6 +683,22 @@ class AssessmentRunService:
                         "Authorized configuration runs require a fixed HTTPS homepage.",
                         code="scope_authorization_denied",
                     ) from exc
+            elif execution_mode == AUTHORIZED_LIVE_MODE:
+                target_candidate = self.targets.get_by_id_for_update(
+                    assessment.target_id, workspace_id=self.workspace_id
+                )
+                if target_candidate is None:
+                    raise ConflictError(
+                        "Pinned target no longer exists.",
+                        code="scope_authorization_denied",
+                    )
+                try:
+                    target_hostname = self._live_target_hostname(target_candidate.base_url)
+                except ValueError as exc:
+                    raise ConflictError(
+                        "Authorized live runs require a valid HTTP/HTTPS target URL.",
+                        code="scope_authorization_denied",
+                    ) from exc
             target, policy, authorization = self._revalidate_scope(
                 assessment,
                 policy,
@@ -615,12 +706,15 @@ class AssessmentRunService:
                 required_evidence_type=(
                     "local_fixture_consent" if execution_mode == "controlled_local" else None
                 ),
+                allow_http_target=(execution_mode == AUTHORIZED_LIVE_MODE),
             )
             adapter_id = (
                 LOCAL_ADAPTER_ID
                 if execution_mode == "controlled_local"
                 else AUTHORIZED_CONFIG_ADAPTER_ID
                 if execution_mode == "authorized_config"
+                else AUTHORIZED_LIVE_ADAPTER_ID
+                if execution_mode == AUTHORIZED_LIVE_MODE
                 else AUTHORIZED_ADAPTER_ID
                 if execution_mode == "authorized_architecture"
                 else "synthetic.fixture.v1"
@@ -672,6 +766,29 @@ class AssessmentRunService:
             profile_version = "1"
             local_fixture_id = payload.local_fixture_id
 
+        if execution_mode == AUTHORIZED_LIVE_MODE:
+            if payload.selected_modules is not None:
+                normalized_modules = list(
+                    dict.fromkeys(m.strip() for m in payload.selected_modules if m.strip())
+                )
+                if not normalized_modules or any(
+                    m not in UNIVERSAL_MODULES for m in normalized_modules
+                ):
+                    raise ConflictError(
+                        "Selected modules are not allowlisted for authorized live execution.",
+                        code="invalid_run_profile",
+                    )
+                selected_modules: list[str] | None = normalized_modules
+            else:
+                selected_modules = list(UNIVERSAL_MODULES.keys())
+        elif payload.selected_modules is not None:
+            raise ConflictError(
+                "selected_modules is only supported for authorized_live runs.",
+                code="invalid_run_profile",
+            )
+        else:
+            selected_modules = None
+
         plan_hash = self._canonical_plan_hash(
             assessment_id=assessment.id,
             target_id=target.id,
@@ -685,6 +802,7 @@ class AssessmentRunService:
             profile_id=profile_id,
             profile_version=profile_version,
             synthetic_fixture_id=fixture_id,
+            selected_modules=selected_modules,
         )
 
         idempotency_key = payload.idempotency_key or f"run-{uuid4().hex}"
@@ -739,6 +857,7 @@ class AssessmentRunService:
             execution_mode=execution_mode,
             adapter_id=adapter_id,
             local_fixture_id=local_fixture_id,
+            selected_modules=selected_modules,
             profile_id=profile_id,
             profile_version=profile_version,
             synthetic_fixture_id=fixture_id,
@@ -761,6 +880,7 @@ class AssessmentRunService:
                 "execution_mode": execution_mode,
                 "adapter_id": adapter_id,
                 "local_fixture_id": local_fixture_id,
+                "selected_modules": selected_modules,
                 "target_hostname": target_hostname,
                 "profile_id": profile_id,
                 "profile_version": profile_version,
@@ -784,6 +904,7 @@ class AssessmentRunService:
                 "execution_mode": execution_mode,
                 "adapter_id": adapter_id,
                 "local_fixture_id": local_fixture_id,
+                "selected_modules": selected_modules,
                 "target_hostname": target_hostname,
                 "profile_id": profile_id,
                 "profile_version": profile_version,

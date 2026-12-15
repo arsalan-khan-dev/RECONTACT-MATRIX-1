@@ -1,3 +1,8 @@
+import type {
+  AssessmentRunCreatePayload as BaseAssessmentRunCreatePayload,
+  AssessmentRunRead as BaseAssessmentRunRead,
+} from "./runs";
+
 export type TargetType = "web" | "api" | "hybrid";
 export type TargetStatus = "draft" | "active" | "inactive" | "archived";
 
@@ -7,6 +12,82 @@ export type ScopePolicyStatus = "draft" | "active" | "disabled";
 
 export type AuditOutcome = "success" | "denied" | "failure";
 
+export type ExecutionMode =
+  | "synthetic"
+  | "controlled_local"
+  | "authorized_architecture"
+  | "authorized_config"
+  | "authorized_live";
+
+export interface UniversalAssessmentModule {
+  id: string;
+  label: string;
+  description: string;
+  provenance: string;
+}
+
+export const UNIVERSAL_ASSESSMENT_MODULES: readonly UniversalAssessmentModule[] = [
+  {
+    id: "http_security_headers",
+    label: "HTTP Security Headers",
+    description: "Inspects HSTS, CSP, X-Frame-Options, X-Content-Type-Options, and Referrer-Policy headers.",
+    provenance: "live_http_observation",
+  },
+  {
+    id: "tls_configuration",
+    label: "TLS Configuration",
+    description: "Verifies HTTPS transport posture, certificate validity metadata, and redirect behavior.",
+    provenance: "live_http_observation",
+  },
+  {
+    id: "cors_configuration",
+    label: "CORS Configuration",
+    description: "Checks Access-Control-Allow-* headers on safe read-only GET/OPTIONS responses.",
+    provenance: "live_http_observation",
+  },
+  {
+    id: "openapi_discovery",
+    label: "OpenAPI Discovery",
+    description: "Checks standard OpenAPI/Swagger specification paths within the approved scope.",
+    provenance: "live_http_observation",
+  },
+  {
+    id: "api_auth_metadata",
+    label: "API Auth Metadata",
+    description: "Observes WWW-Authenticate and unauthenticated response metadata without credential stuffing.",
+    provenance: "live_http_observation",
+  },
+  {
+    id: "api_response_configuration",
+    label: "API Response Configuration",
+    description: "Evaluates content-type, cache-control, and server disclosure headers on API responses.",
+    provenance: "live_http_observation",
+  },
+  {
+    id: "rate_limit_observation",
+    label: "Rate Limit Observation",
+    description: "Records Retry-After and X-RateLimit-* headers within the pinned requests-per-second cap.",
+    provenance: "live_http_observation",
+  },
+  {
+    id: "safe_endpoint_discovery",
+    label: "Safe Endpoint Discovery",
+    description: "Performs bounded read-only checks on explicitly allowlisted paths and robots/well-known metadata.",
+    provenance: "live_http_observation",
+  },
+] as const;
+
+export interface AssessmentRunCreatePayload
+  extends Omit<BaseAssessmentRunCreatePayload, "execution_mode"> {
+  execution_mode?: ExecutionMode;
+  selected_modules?: string[] | null;
+}
+
+export interface AssessmentRunRead extends Omit<BaseAssessmentRunRead, "execution_mode"> {
+  execution_mode: ExecutionMode;
+  selected_modules?: string[] | null;
+}
+
 export interface ScopePolicySummary {
   id: string;
   version: number;
@@ -15,6 +96,9 @@ export interface ScopePolicySummary {
   expires_at: string;
   max_requests_per_sec: number;
   scan_intensity: ScanIntensity;
+  allowed_hostnames?: string[];
+  allowed_path_prefixes?: string[];
+  excluded_paths?: string[];
 }
 
 export interface ScopePolicyRead extends ScopePolicySummary {

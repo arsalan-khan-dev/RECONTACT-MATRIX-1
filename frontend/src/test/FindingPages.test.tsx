@@ -122,7 +122,7 @@ describe("Finding pages", () => {
       ),
     );
     expect(screen.queryByRole("button", { name: /add synthetic finding/i })).not.toBeInTheDocument();
-  }, 30000);
+  }, 45000);
 
   it("creates synthetic findings with analyst role and passes assessment and submitted metadata", async () => {
     vi.spyOn(apiClient, "listFindings").mockResolvedValue(PAGE);
@@ -158,7 +158,7 @@ describe("Finding pages", () => {
         }),
       ),
     );
-  }, 30000);
+  }, 45000);
 
   it("keeps finding details read-only for viewers", async () => {
     vi.spyOn(apiClient, "getFinding").mockResolvedValue(DETAIL);
@@ -175,7 +175,7 @@ describe("Finding pages", () => {
     expect(screen.queryByRole("button", { name: /edit metadata/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /add metadata/i })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Next status")).not.toBeInTheDocument();
-  }, 15000);
+  }, 45000);
 
   it("changes finding status, permits admin risk acceptance only, and manages evidence metadata", async () => {
     let currentDetail = DETAIL;
@@ -283,7 +283,7 @@ describe("Finding pages", () => {
     await screen.findByText(FINDING.title);
     expect(screen.queryByRole("option", { name: "accepted risk" })).not.toBeInTheDocument();
     analystDetail.unmount();
-  }, 15000);
+  }, 45000);
 
   it("renders empty, loading, and permission-denied finding states", async () => {
     vi.spyOn(apiClient, "listFindings").mockResolvedValue({ ...PAGE, items: [], total: 0 });

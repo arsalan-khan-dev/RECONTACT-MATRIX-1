@@ -362,6 +362,58 @@ export function TargetDetailPage() {
         onRetry={() => policiesQuery.refetch()}
       />
 
+      <div data-testid="execution-modes-info">
+        <Card>
+        <CardHeader>
+          <CardTitle>Execution Modes &amp; Authorized Live Assessment</CardTitle>
+          <Link
+            to="/assessments"
+            className="text-xs font-medium text-brand hover:underline"
+          >
+            Go to Assessments →
+          </Link>
+        </CardHeader>
+        <CardContent className="space-y-3 text-xs text-text-secondary">
+          <p>
+            Actual authorized HTTP and API assessment is available through{" "}
+            <Link to="/assessments" className="font-medium text-text-primary underline">
+              Assessments
+            </Link>{" "}
+            using the <span className="font-mono text-text-primary">authorized_live</span> execution
+            mode.
+          </p>
+          <div className="grid gap-3 md:grid-cols-3">
+            <div className="rounded border border-border bg-surface/60 p-3 space-y-1">
+              <p className="font-medium text-text-primary">Simulation (Simulator below)</p>
+              <p>
+                Evaluates URL and method rules against stored scope policy metadata only. Zero
+                network requests.
+              </p>
+            </div>
+            <div className="rounded border border-border bg-surface/60 p-3 space-y-1">
+              <p className="font-medium text-text-primary">Synthetic (synthetic)</p>
+              <p>
+                Offline fixture-only assessment runs for workflow and reporting verification. Zero
+                target network requests.
+              </p>
+            </div>
+            <div className="rounded border border-border bg-surface/60 p-3 space-y-1">
+              <p className="font-medium text-text-primary">Authorized Live (authorized_live)</p>
+              <p>
+                Bounded live HTTP/HTTPS web &amp; API assessment (GET/HEAD/OPTIONS, redirect
+                rejection, rate-limited, scope-enforced).
+              </p>
+            </div>
+          </div>
+          <p className="rounded border border-border bg-surface px-3 py-2">
+            <span className="font-medium text-text-primary">Prerequisites for authorized_live:</span>{" "}
+            an active target, an approved &amp; active scope policy, and a verified assessment
+            authorization record.
+          </p>
+        </CardContent>
+        </Card>
+      </div>
+
       <ScopeSimulatorCard targetId={target.id} baseUrl={target.base_url} />
 
       <TargetFormModal

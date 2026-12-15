@@ -44,6 +44,7 @@ EXECUTION_MODES = (
     "controlled_local",
     "authorized_architecture",
     "authorized_config",
+    "authorized_live",
 )
 
 
@@ -816,7 +817,22 @@ ADAPTER_REGISTRY: dict[str, AssessmentAdapter] = {
 }
 
 
+def _register_live_adapter() -> None:
+    from app.services.authorized_live_adapter import AuthorizedLiveAdapter
+
+    live_adapter = AuthorizedLiveAdapter()
+    ADAPTER_REGISTRY[live_adapter.manifest.adapter_id] = live_adapter  # type: ignore[assignment]
+
+
+try:
+    _register_live_adapter()
+except ImportError:
+    pass
+
+
 def adapter_catalog() -> tuple[AdapterManifest, ...]:
+    from app.services.authorized_live_adapter import LIVE_MANIFEST
+
     return (
         SYNTHETIC_MANIFEST,
         LOCAL_MANIFEST,
@@ -824,6 +840,7 @@ def adapter_catalog() -> tuple[AdapterManifest, ...]:
         LOCAL_NUCLEI_MANIFEST,
         AUTHORIZED_ARCHITECTURE_MANIFEST,
         AUTHORIZED_CONFIG_MANIFEST,
+        LIVE_MANIFEST,
     )
 
 

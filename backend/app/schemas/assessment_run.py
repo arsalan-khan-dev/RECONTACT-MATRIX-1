@@ -25,9 +25,14 @@ class AssessmentRunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     execution_mode: Literal[
-        "synthetic", "controlled_local", "authorized_architecture", "authorized_config"
+        "synthetic",
+        "controlled_local",
+        "authorized_architecture",
+        "authorized_config",
+        "authorized_live",
     ] = "synthetic"
     local_fixture_id: str | None = Field(default=None, max_length=80)
+    selected_modules: list[str] | None = Field(default=None, max_length=20)
     profile_id: str = Field(default="synthetic_only", min_length=2, max_length=64)
     profile_version: str = Field(default="1", min_length=1, max_length=32)
     synthetic_fixture_id: str | None = Field(default=None, max_length=128)
@@ -185,10 +190,15 @@ class AssessmentRunRead(BaseModel):
     scope_policy_version: int
     authorization_id: UUID | None
     execution_mode: Literal[
-        "synthetic", "controlled_local", "authorized_architecture", "authorized_config"
+        "synthetic",
+        "controlled_local",
+        "authorized_architecture",
+        "authorized_config",
+        "authorized_live",
     ]
     adapter_id: str
     local_fixture_id: str | None
+    selected_modules: list[str] | None = None
     target_hostname: str | None
     profile_id: str
     profile_version: str
@@ -234,7 +244,11 @@ class RunApprovalRead(BaseModel):
     scope_policy_version: int
     authorization_id: UUID | None
     execution_mode: Literal[
-        "synthetic", "controlled_local", "authorized_architecture", "authorized_config"
+        "synthetic",
+        "controlled_local",
+        "authorized_architecture",
+        "authorized_config",
+        "authorized_live",
     ]
     adapter_id: str
     target_hostname: str | None

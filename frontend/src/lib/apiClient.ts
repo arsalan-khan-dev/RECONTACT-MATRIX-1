@@ -145,12 +145,14 @@ export function setActiveWorkspaceId(workspaceId: string | null): void {
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly details?: unknown;
 
-  constructor(message: string, status: number, code = "api_error") {
+  constructor(message: string, status: number, code = "api_error", details?: unknown) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -203,16 +205,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     let message = `Request failed with status ${response.status}`;
     let code = "http_error";
+    let details: unknown;
     try {
       const data = (await response.json()) as ApiErrorPayload;
       if (data.error?.message) {
         message = data.error.message;
         code = data.error.code;
+        details = data.error.details;
       }
     } catch {
       // Preserve fallback HTTP message if response is non-JSON.
     }
-    throw new ApiClientError(message, response.status, code);
+    throw new ApiClientError(message, response.status, code, details);
   }
 
   if (response.status === 204) {

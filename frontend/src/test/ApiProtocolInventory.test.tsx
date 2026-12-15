@@ -110,7 +110,7 @@ describe("API protocol inventory", () => {
       initialEntries: ["/api-assessment"],
     });
     const user = userEvent.setup();
-    await screen.findByRole("option", { name: "Synthetic API" });
+    await screen.findByRole("option", { name: "Synthetic API" }, { timeout: 5000 });
     await user.selectOptions(await screen.findByLabelText("Synthetic asset"), "asset-1");
 
     expect(await screen.findByText("GraphQL & WebSocket Fixture Inventory")).toBeInTheDocument();

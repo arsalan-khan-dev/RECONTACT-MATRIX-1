@@ -38,10 +38,16 @@ export interface AssessmentRunRead {
   scope_policy_id: string;
   scope_policy_version: number;
   authorization_id: string | null;
-  execution_mode: "synthetic" | "controlled_local" | "authorized_architecture" | "authorized_config";
+  execution_mode:
+    | "synthetic"
+    | "controlled_local"
+    | "authorized_architecture"
+    | "authorized_config"
+    | "authorized_live";
   target_hostname?: string | null;
   adapter_id: string;
   local_fixture_id: string | null;
+  selected_modules?: string[] | null;
   profile_id: string;
   profile_version: string;
   synthetic_fixture_id: string;
@@ -93,8 +99,14 @@ export interface AssessmentRunDetailRead extends AssessmentRunRead {
 }
 
 export interface AssessmentRunCreatePayload {
-  execution_mode?: "synthetic" | "controlled_local" | "authorized_architecture" | "authorized_config";
+  execution_mode?:
+    | "synthetic"
+    | "controlled_local"
+    | "authorized_architecture"
+    | "authorized_config"
+    | "authorized_live";
   local_fixture_id?: string;
+  selected_modules?: string[] | null;
   profile_id?: string;
   profile_version?: string;
   synthetic_fixture_id?: string;

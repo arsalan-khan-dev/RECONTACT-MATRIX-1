@@ -343,7 +343,12 @@ def test_controlled_local_adapter_probes_approved_openapi_operations_safely(
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         if request.url.path == "/web/config":
-            return httpx.Response(200, headers={"content-type": "text/html"}, content=b"<html></html>", request=request)
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                content=b"<html></html>",
+                request=request,
+            )
         if request.url.path == "/api/openapi.json":
             return httpx.Response(
                 200,
@@ -487,7 +492,12 @@ def test_controlled_local_adapter_rejects_redirects_during_openapi_probing(
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         if request.url.path == "/web/config":
-            return httpx.Response(200, headers={"content-type": "text/html"}, content=b"<html></html>", request=request)
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/html"},
+                content=b"<html></html>",
+                request=request,
+            )
         if request.url.path == "/api/openapi.json":
             return httpx.Response(
                 200,

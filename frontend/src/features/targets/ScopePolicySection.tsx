@@ -235,6 +235,12 @@ export function ScopePolicySection({
                         </>
                       )}
 
+                      {isAdmin && isEditableDraft && policy.created_by === user?.id && (
+                        <Badge tone="warning">
+                          Separate admin approval required (cannot self-approve)
+                        </Badge>
+                      )}
+
                       {!isAdmin && isEditableDraft && (
                         <Badge tone="warning">Admin approval required</Badge>
                       )}

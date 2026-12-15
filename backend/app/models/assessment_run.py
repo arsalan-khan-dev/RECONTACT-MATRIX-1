@@ -85,13 +85,15 @@ class AssessmentRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint(
             "execution_mode IN ('synthetic', 'controlled_local', 'authorized_architecture', "
-            "'authorized_config')",
+            "'authorized_config', 'authorized_live')",
             name="assessment_run_execution_mode_allowed",
         ),
         CheckConstraint(
-            "(execution_mode = 'authorized_config' AND target_hostname IS NOT NULL "
+            "(execution_mode IN ('authorized_config', 'authorized_live') "
+            "AND target_hostname IS NOT NULL "
             "AND length(target_hostname) BETWEEN 1 AND 253) OR "
-            "(execution_mode != 'authorized_config' AND target_hostname IS NULL)",
+            "(execution_mode NOT IN ('authorized_config', 'authorized_live') "
+            "AND target_hostname IS NULL)",
             name="assessment_run_target_hostname_mode",
         ),
         CheckConstraint(
@@ -162,6 +164,7 @@ class AssessmentRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         server_default="synthetic.fixture.v1",
     )
     local_fixture_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    selected_modules: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     profile_id: Mapped[str] = mapped_column(String(64), nullable=False)
     profile_version: Mapped[str] = mapped_column(String(32), nullable=False)
     synthetic_fixture_id: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -235,7 +238,7 @@ class RunApproval(UUIDPrimaryKeyMixin, Base):
         CheckConstraint("length(plan_hash) = 64", name="run_approval_plan_hash_length"),
         CheckConstraint(
             "execution_mode IN ('synthetic', 'controlled_local', 'authorized_architecture', "
-            "'authorized_config')",
+            "'authorized_config', 'authorized_live')",
             name="run_approval_execution_mode_allowed",
         ),
     )

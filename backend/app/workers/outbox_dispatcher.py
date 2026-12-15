@@ -21,6 +21,12 @@ from app.services.authorized_config_contract import (
     AUTHORIZED_CONFIG_TASK_NAME,
     validate_authorized_config_run_payload,
 )
+from app.services.authorized_live_contract import (
+    AUTHORIZED_LIVE_ADAPTER_ID,
+    AUTHORIZED_LIVE_MODE,
+    AUTHORIZED_LIVE_TASK_NAME,
+    validate_authorized_live_run_payload,
+)
 from app.services.run_dispatch_service import RunDispatchService
 from app.services.synthetic_worker_profiles import validate_synthetic_run_payload
 from app.workers.celery_app import (
@@ -163,6 +169,25 @@ class OutboxDispatcher:
                     ):
                         raise ValueError(
                             "Authorized configuration dispatch payload does not match its run."
+                        )
+                elif task_name == AUTHORIZED_LIVE_TASK_NAME:
+                    payload = validate_authorized_live_run_payload(row.payload)
+                    run = self.db.get(AssessmentRun, row.run_id)
+                    if (
+                        run is None
+                        or run.execution_mode != AUTHORIZED_LIVE_MODE
+                        or run.adapter_id != AUTHORIZED_LIVE_ADAPTER_ID
+                        or payload["run_id"] != str(run.id)
+                        or payload["plan_hash"] != row.plan_hash
+                        or payload["plan_hash"] != run.plan_hash
+                        or payload["hostname"] != run.target_hostname
+                        or payload["correlation_id"] != row.correlation_id
+                        or payload["correlation_id"] != run.correlation_id
+                        or payload["attempt_number"] != row.attempt_count
+                        or payload["workspace_id"] != str(run.workspace_id)
+                    ):
+                        raise ValueError(
+                            "Authorized live dispatch payload does not match its run."
                         )
                 else:
                     raise ValueError("Task name is not supported.")

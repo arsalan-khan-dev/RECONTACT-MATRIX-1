@@ -66,7 +66,9 @@ _DEFAULT_PASSIVE_CVSS31_VECTORS: dict[FindingSeverity, str] = {
 
 def default_cvss31_vector_for_severity(severity: FindingSeverity | str) -> str:
     """Return a deterministic, valid CVSS v3.1 base vector for a finding severity."""
-    resolved = severity if isinstance(severity, FindingSeverity) else FindingSeverity(severity.lower())
+    resolved = (
+        severity if isinstance(severity, FindingSeverity) else FindingSeverity(severity.lower())
+    )
     return _DEFAULT_PASSIVE_CVSS31_VECTORS[resolved]
 
 

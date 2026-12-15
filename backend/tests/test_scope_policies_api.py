@@ -171,6 +171,30 @@ def test_scope_policy_versioning_admin_approval_and_revocation(
     )
     assert v1_check.json()["policy_status"] == "disabled"
 
+    # Admin cannot self-approve a draft they created (403 maker-checker)
+    self_draft = pg_client.post(
+        f"/api/v1/targets/{target_id}/scope-policies",
+        json={
+            "allowed_lab_identifiers": ["mock-api:8080"],
+            "allowed_path_prefixes": ["/api/self"],
+            "expires_at": future_exp,
+        },
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert self_draft.status_code == 201
+    assert (
+        pg_client.post(
+            f"/api/v1/scope-policies/{self_draft.json()['id']}/review",
+            json={
+                "decision": "approve",
+                "activate": True,
+                "review_note": "Attempt self-approval",
+            },
+            headers={"Authorization": f"Bearer {admin_token}"},
+        ).status_code
+        == 403
+    )
+
     # Analyst revokes v2 -> cannot be edited or re-reviewed
     v2_revoked = pg_client.post(
         f"/api/v1/scope-policies/{v2_id}/revoke",

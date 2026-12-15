@@ -11,7 +11,7 @@ RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
 
 COPY pyproject.toml ./
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libatomic1 \
+    && apt-get install -y --no-install-recommends libatomic1 iptables \
     && rm -rf /var/lib/apt/lists/*
 RUN pip install --upgrade pip && pip install ".[dev]"
 RUN playwright install --with-deps chromium

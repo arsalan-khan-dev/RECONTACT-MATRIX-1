@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -83,7 +82,8 @@ def run_web_response_checks(response: httpx.Response) -> list[CheckResult]:
                 evidence_reference="web-security-headers-missing",
                 evidence_description=f"Missing headers: {', '.join(missing)}",
                 remediation_guidance=(
-                    "Review each header for application and deployment relevance before remediation."
+                    "Review each header for application and deployment relevance "
+                    "before remediation."
                 ),
                 observed_at=observed_at,
             )
@@ -139,7 +139,10 @@ def run_web_response_checks(response: httpx.Response) -> list[CheckResult]:
                     severity="info",
                     confidence="tentative",
                     affected_url=url,
-                    summary="Advertised methods were reported without executing state-changing methods.",
+                    summary=(
+                        "Advertised methods were reported without executing "
+                        "state-changing methods."
+                    ),
                     evidence_reference="web-http-methods-advertised",
                     evidence_description=f"Advertised unsafe methods: {', '.join(unsafe)}",
                     remediation_guidance="Review whether state-changing methods should be enabled.",
@@ -179,10 +182,15 @@ def run_web_response_checks(response: httpx.Response) -> list[CheckResult]:
                 severity="info",
                 confidence="confirmed",
                 affected_url=url,
-                summary="The fixture disclosed one or more technology or debug-identifying headers.",
+                summary=(
+                    "The fixture disclosed one or more technology or "
+                    "debug-identifying headers."
+                ),
                 evidence_reference="web-information-disclosure-headers",
                 evidence_description=f"Header names: {', '.join(disclosed)}",
-                remediation_guidance="Remove unnecessary server or framework identifiers where appropriate.",
+                remediation_guidance=(
+                    "Remove unnecessary server or framework identifiers where appropriate."
+                ),
                 observed_at=observed_at,
             )
         )
@@ -199,10 +207,17 @@ def run_web_response_checks(response: httpx.Response) -> list[CheckResult]:
                 severity="low",
                 confidence="tentative",
                 affected_url=url,
-                summary="The fixture response metadata indicates a wildcard CORS origin and credentials.",
+                summary=(
+                    "The fixture response metadata indicates a wildcard CORS origin "
+                    "and credentials."
+                ),
                 evidence_reference="web-cors-wildcard-credentials",
-                evidence_description="Access-Control-Allow-Origin=*; Access-Control-Allow-Credentials=true",
-                remediation_guidance="Restrict CORS origins and review credential-bearing cross-origin access.",
+                evidence_description=(
+                    "Access-Control-Allow-Origin=*; Access-Control-Allow-Credentials=true"
+                ),
+                remediation_guidance=(
+                    "Restrict CORS origins and review credential-bearing cross-origin access."
+                ),
                 observed_at=observed_at,
             )
         )
@@ -219,7 +234,9 @@ def run_web_response_checks(response: httpx.Response) -> list[CheckResult]:
                 summary="The fixture response allows all CORS origins.",
                 evidence_reference="web-cors-wildcard-origin",
                 evidence_description="Access-Control-Allow-Origin=*",
-                remediation_guidance="Restrict CORS origins to explicitly approved application origins.",
+                remediation_guidance=(
+                    "Restrict CORS origins to explicitly approved application origins."
+                ),
                 observed_at=observed_at,
             )
         )
@@ -227,7 +244,9 @@ def run_web_response_checks(response: httpx.Response) -> list[CheckResult]:
     return results
 
 
-def run_openapi_metadata_checks(document: dict[str, Any], *, affected_url: str) -> list[CheckResult]:
+def run_openapi_metadata_checks(
+    document: dict[str, Any], *, affected_url: str
+) -> list[CheckResult]:
     """Run passive REST/OpenAPI checks without live endpoint replay."""
     observed_at = _observed_at()
     results: list[CheckResult] = []

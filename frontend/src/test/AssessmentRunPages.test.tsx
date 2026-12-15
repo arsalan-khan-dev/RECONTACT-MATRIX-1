@@ -14,6 +14,7 @@ import type {
   PaginatedRunEventsResponse,
   RunDispatchResponse,
 } from "../types/runs";
+import { UNIVERSAL_ASSESSMENT_MODULES } from "../types/governance";
 import { renderWithAuth } from "./testUtils";
 
 const RUN: AssessmentRunRead = {
@@ -257,6 +258,109 @@ describe("Assessment run pages", () => {
       expect(screen.queryByRole("button", { name: /dispatch authorized HTTPS configuration/i })).not.toBeInTheDocument();
   });
 
+  it("explicitly shows 'No live requests made' and separated evidence counts when actual_requests_made is 0", async () => {
+    vi.spyOn(apiClient, "getAssessmentRun").mockResolvedValue({
+      ...RUN_DETAIL,
+      status: "completed",
+      result_summary: {
+        execution_mode: "synthetic",
+        provenance: "synthetic_fixture",
+        network_interaction: false,
+        actual_requests_made: 0,
+        successful_requests: 0,
+        failed_requests: 0,
+        skipped_requests: 2,
+        live_evidence_count: 0,
+        inferred_findings_count: 1,
+        fixture_only_checks_count: 4,
+      },
+    });
+    vi.spyOn(apiClient, "listAssessmentRunEvents").mockResolvedValue(EVENT_LIST);
+    vi.spyOn(apiClient, "getRunDispatchStatus").mockResolvedValue(DISPATCH);
+
+    await renderWithAuth(<AssessmentRunDetailPage />, {
+      role: "analyst",
+      routePath: "/runs/:runId",
+      initialEntries: ["/runs/run-1"],
+    });
+
+    expect(await screen.findByText("No live requests made")).toBeInTheDocument();
+    expect(screen.getByText(/Actual requests made:/i).parentElement).toHaveTextContent("Actual requests made: 0");
+    expect(screen.getByText(/Successful requests:/i).parentElement).toHaveTextContent("Successful requests: 0");
+    expect(screen.getByText(/Failed requests:/i).parentElement).toHaveTextContent("Failed requests: 0");
+    expect(screen.getByText(/Skipped requests:/i).parentElement).toHaveTextContent("Skipped requests: 2");
+    expect(screen.getByText(/Live evidence:/i).parentElement).toHaveTextContent("Live evidence: 0");
+    expect(screen.getByText(/Inferred findings:/i).parentElement).toHaveTextContent("Inferred findings: 1");
+    expect(screen.getByText(/Fixture-only checks:/i).parentElement).toHaveTextContent("Fixture-only checks: 4");
+  });
+
+  it("renders the requests_executed table and omits 'No live requests made' when live requests were executed", async () => {
+    vi.spyOn(apiClient, "getAssessmentRun").mockResolvedValue({
+      ...RUN_DETAIL,
+      status: "completed",
+      execution_mode: "authorized_live" as never,
+      adapter_id: "authorized.live-http.v1",
+      result_summary: {
+        execution_mode: "authorized_live",
+        provenance: "live_http_observation",
+        network_interaction: true,
+        actual_requests_made: 2,
+        successful_requests: 1,
+        failed_requests: 1,
+        skipped_requests: 1,
+        live_evidence_count: 3,
+        inferred_findings_count: 0,
+        fixture_only_checks_count: 0,
+        requests_executed: [
+          {
+            method: "GET",
+            url: "https://app.example.org/api/health",
+            status_code: 200,
+            outcome: "success",
+            reason: "200 OK",
+            elapsed_ms: 42,
+          },
+          {
+            method: "GET",
+            url: "https://app.example.org/openapi.json",
+            status_code: 404,
+            outcome: "failed",
+            reason: "Not found",
+            elapsed_ms: 19,
+          },
+        ],
+      },
+    });
+    vi.spyOn(apiClient, "listAssessmentRunEvents").mockResolvedValue(EVENT_LIST);
+    vi.spyOn(apiClient, "getRunDispatchStatus").mockResolvedValue(DISPATCH);
+    vi.spyOn(apiClient, "listAssessmentAdapters").mockResolvedValue([
+      {
+        adapter_id: "authorized.live-http.v1",
+        execution_mode: "authorized_live",
+        display_name: "Authorized Live Web & API Assessment",
+        enabled: true,
+        network_boundary: "Pinned scope policy",
+        capabilities: ["http_security_headers"],
+        limitations: [],
+      },
+    ]);
+
+    await renderWithAuth(<AssessmentRunDetailPage />, {
+      role: "analyst",
+      routePath: "/runs/:runId",
+      initialEntries: ["/runs/run-1"],
+    });
+
+    expect(await screen.findByText("https://app.example.org/api/health")).toBeInTheDocument();
+    expect(screen.queryByText("No live requests made")).not.toBeInTheDocument();
+    expect(screen.getByText(/Actual requests made:/i).parentElement).toHaveTextContent("Actual requests made: 2");
+    expect(screen.getByText(/Live evidence:/i).parentElement).toHaveTextContent("Live evidence: 3");
+    expect(screen.getByText("https://app.example.org/openapi.json")).toBeInTheDocument();
+    expect(screen.getByText("200 OK")).toBeInTheDocument();
+    expect(screen.getByText("42")).toBeInTheDocument();
+    expect(screen.getByText("Not found")).toBeInTheDocument();
+  });
+
   it("treats a missing dispatch outbox as an empty state and renders an empty event list", async () => {
     vi.spyOn(apiClient, "getAssessmentRun").mockResolvedValue(RUN_DETAIL);
     vi.spyOn(apiClient, "listAssessmentRunEvents").mockResolvedValue({
@@ -329,5 +433,98 @@ describe("Assessment run pages", () => {
     });
     expect(await screen.findByText("Service unavailable")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
+  });
+
+  it("renders full admin approval review details with copyable plan hash and hides approval buttons from analyst", async () => {
+    const pendingLiveRun: AssessmentRunDetailRead = {
+      ...RUN_DETAIL,
+      id: "run-live-pending",
+      status: "pending_approval",
+      revision: 2,
+      submitted_by: "analyst-submitter-1",
+      authorization_id: "auth-live-001",
+      scope_policy_id: "policy-live-001",
+      scope_policy_version: 4,
+      execution_mode: "authorized_live",
+      adapter_id: "authorized.live-http.v1",
+      target_hostname: "example.org",
+      selected_modules: UNIVERSAL_ASSESSMENT_MODULES.map((m) => m.id),
+      plan_hash: "d".repeat(64),
+    };
+    const events: PaginatedRunEventsResponse = {
+      items: [
+        {
+          id: "evt-1",
+          run_id: pendingLiveRun.id,
+          sequence_no: 1,
+          event_type: "run.created",
+          previous_status: null,
+          new_status: "draft",
+          actor_id: "analyst-submitter-1",
+          correlation_id: "corr-1",
+          payload: {},
+          created_at: "2026-12-15T08:56:00Z",
+        },
+        {
+          id: "evt-2",
+          run_id: pendingLiveRun.id,
+          sequence_no: 2,
+          event_type: "run.submitted",
+          previous_status: "draft",
+          new_status: "pending_approval",
+          actor_id: "analyst-submitter-1",
+          correlation_id: "corr-1",
+          payload: {},
+          created_at: "2026-12-15T08:57:00Z",
+        },
+      ],
+      total: 2,
+      limit: 25,
+      offset: 0,
+    };
+
+    vi.spyOn(apiClient, "getAssessmentRun").mockResolvedValue(pendingLiveRun);
+    vi.spyOn(apiClient, "listAssessmentRunEvents").mockResolvedValue(events);
+    vi.spyOn(apiClient, "getRunDispatchStatus").mockRejectedValue(new ApiClientError("Not found", 404));
+
+    const adminRender = await renderWithAuth(<AssessmentRunDetailPage />, {
+      role: "admin",
+      routePath: "/runs/:runId",
+      initialEntries: [`/runs/${pendingLiveRun.id}`],
+    });
+
+    expect(await screen.findByText("Approval Review Summary")).toBeInTheDocument();
+    expect(screen.getByText("Authorization")).toBeInTheDocument();
+    expect(screen.getByText("Scope")).toBeInTheDocument();
+    expect(screen.getByText("Execution Configuration")).toBeInTheDocument();
+    expect(screen.getAllByText("auth-live-001").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("policy-live-001").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("v4").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("analyst-submitter-1").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(pendingLiveRun.plan_hash).length).toBeGreaterThanOrEqual(1);
+    for (const mod of UNIVERSAL_ASSESSMENT_MODULES) {
+      expect(screen.getByText(`${mod.label} (${mod.id})`)).toBeInTheDocument();
+    }
+    expect(screen.getByText("run.submitted")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve run" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reject run" })).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    const writeTextSpy = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockResolvedValue(undefined);
+    await user.click(screen.getByRole("button", { name: /copy plan hash/i }));
+    expect(writeTextSpy).toHaveBeenCalledWith(pendingLiveRun.plan_hash);
+    expect(await screen.findByText("Copied")).toBeInTheDocument();
+    adminRender.unmount();
+
+    await renderWithAuth(<AssessmentRunDetailPage />, {
+      role: "analyst",
+      routePath: "/runs/:runId",
+      initialEntries: [`/runs/${pendingLiveRun.id}`],
+    });
+    expect(await screen.findByText("Approval Review Summary")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve run" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reject run" })).not.toBeInTheDocument();
   });
 });

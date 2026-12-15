@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AssessmentDetailPage, AssessmentsPage } from "../features/assessments/AssessmentPages";
 import { apiClient, ApiClientError, setStoredToken } from "../lib/apiClient";
-import type { TargetRead } from "../types/governance";
+import { UNIVERSAL_ASSESSMENT_MODULES, type TargetRead } from "../types/governance";
 import type {
   AssessmentDetailRead,
   AssessmentRead,
@@ -121,6 +121,15 @@ const AUTHORIZED_CONFIG_ADAPTER = {
   enabled: true,
   network_boundary: "Exact approved hostname only",
   capabilities: ["https_configuration"],
+  limitations: [],
+};
+const AUTHORIZED_LIVE_ADAPTER = {
+  adapter_id: "authorized.live-http.v1",
+  execution_mode: "authorized_live",
+  display_name: "Authorized Live Web & API Assessment",
+  enabled: true,
+  network_boundary: "Pinned scope policy hostnames and path prefixes only",
+  capabilities: ["http_security_headers", "tls_configuration"],
   limitations: [],
 };
 
@@ -288,7 +297,9 @@ describe("Assessment pages", () => {
       routePath: "/assessments/:id",
       initialEntries: ["/assessments/assessment-1"],
     });
-    await user.click(await screen.findByRole("button", { name: /start record workflow/i }));
+    await user.click(
+      await screen.findByRole("button", { name: /mark assessment in progress \(record only\)/i }),
+    );
     await waitFor(() => expect(startSpy).toHaveBeenCalledWith("assessment-1"));
     await user.click(await screen.findByRole("button", { name: "Complete" }));
     await waitFor(() => expect(completeSpy).toHaveBeenCalledWith("assessment-1"));
@@ -462,6 +473,137 @@ describe("Assessment pages", () => {
       ).toBeDisabled();
     });
 
+    it("offers authorized live assessment with module selection and execution plan review when enabled", async () => {
+      vi.spyOn(apiClient, "getAssessment").mockResolvedValue({ ...DETAIL, status: "approved" });
+      vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue(SUMMARY);
+      vi.spyOn(apiClient, "listAssessmentAuthorizations").mockResolvedValue([]);
+      vi.spyOn(apiClient, "listSyntheticProfiles").mockResolvedValue(PROFILE_CATALOG);
+      vi.spyOn(apiClient, "listAssessmentAdapters").mockResolvedValue([AUTHORIZED_LIVE_ADAPTER]);
+      vi.spyOn(apiClient, "getTarget").mockResolvedValue({
+        ...TARGET,
+        base_url: "https://app.example.org",
+        active_scope_policy: DETAIL.pinned_scope_policy,
+      });
+      vi.spyOn(apiClient, "listScopePolicies").mockResolvedValue([
+        {
+          ...DETAIL.pinned_scope_policy,
+          target_id: TARGET.id,
+          allowed_lab_identifiers: ["lab-01"],
+          allowed_hostnames: ["app.example.org"],
+          allowed_path_prefixes: ["/api", "/health"],
+          excluded_paths: ["/admin", "/internal"],
+          created_by: "user-admin-1",
+          reviewed_by: "user-admin-1",
+          reviewed_at: "2026-12-01T10:00:00Z",
+          review_note: "Approved",
+          revoked_by: null,
+          revoked_at: null,
+          revocation_reason: null,
+          created_at: "2026-12-01T10:00:00Z",
+          updated_at: "2026-12-01T10:00:00Z",
+        },
+      ]);
+      const createRunSpy = vi.spyOn(apiClient, "createAssessmentRun").mockResolvedValue({
+        id: "run-authorized-live",
+        assessment_id: "assessment-1",
+        assessment_name: "Authorized live assessment",
+        target_id: TARGET.id,
+        run_number: 1,
+        status: "draft",
+        revision: 1,
+        created_by: "user-analyst-1",
+        submitted_by: "user-analyst-1",
+        approved_by: null,
+        approved_at: null,
+        scope_policy_id: "policy-1",
+        scope_policy_version: 3,
+        authorization_id: "authorization-1",
+        execution_mode: "authorized_live" as never,
+        adapter_id: "authorized.live-http.v1",
+        local_fixture_id: null,
+        profile_id: "",
+        profile_version: "",
+        synthetic_fixture_id: "",
+        plan_hash: "c".repeat(64),
+        correlation_id: "correlation-1",
+        idempotency_key: "idempotency-1",
+        current_attempt: 0,
+        requested_at: "2026-12-01T10:00:00Z",
+        queued_at: null,
+        started_at: null,
+        paused_at: null,
+        cancelling_at: null,
+        cancelled_at: null,
+        completed_at: null,
+        deadline_at: null,
+        cancel_reason: null,
+        failure_code: null,
+        created_at: "2026-12-01T10:00:00Z",
+        updated_at: "2026-12-01T10:00:00Z",
+      });
+
+      await renderWithAuth(<AssessmentDetailPage />, {
+        role: "analyst",
+        routePath: "/assessments/:id",
+        initialEntries: ["/assessments/assessment-1"],
+      });
+
+      const user = userEvent.setup();
+      await user.selectOptions(
+        await screen.findByRole("combobox", { name: "Assessment execution mode" }),
+        "authorized_live",
+      );
+
+      for (const mod of UNIVERSAL_ASSESSMENT_MODULES) {
+        expect(screen.getByRole("checkbox", { name: new RegExp(mod.label, "i") })).toBeChecked();
+      }
+
+      const planReview = await screen.findByLabelText("Execution Plan Review");
+      expect(screen.queryByRole("button", { name: /start record workflow/i })).not.toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: /mark assessment in progress \(record only\)/i }),
+      ).toBeInTheDocument();
+      expect(within(planReview).getByText(/Synthetic Lab \(https:\/\/app\.example\.org\)/i)).toBeInTheDocument();
+      expect(within(planReview).getByText(/v3 \(active, approved\)/i)).toBeInTheDocument();
+      expect(await within(planReview).findByText("/api, /health")).toBeInTheDocument();
+      expect(within(planReview).getByText("/admin, /internal")).toBeInTheDocument();
+      expect(within(planReview).getByText(/1 req\/s/i)).toBeInTheDocument();
+
+      await user.click(screen.getByRole("checkbox", { name: /Safe Endpoint Discovery/i }));
+      await user.click(screen.getByRole("button", { name: "Create authorized live assessment run" }));
+
+      await waitFor(() => {
+        expect(createRunSpy).toHaveBeenCalledWith("assessment-1", {
+          execution_mode: "authorized_live",
+          selected_modules: UNIVERSAL_ASSESSMENT_MODULES.filter(
+            (mod) => mod.id !== "safe_endpoint_discovery",
+          ).map((mod) => mod.id),
+        });
+      });
+    });
+
+    it("keeps authorized live assessment unavailable when the server catalog disables it", async () => {
+      vi.spyOn(apiClient, "getAssessment").mockResolvedValue({ ...DETAIL, status: "approved" });
+      vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue(SUMMARY);
+      vi.spyOn(apiClient, "listAssessmentAuthorizations").mockResolvedValue([]);
+      vi.spyOn(apiClient, "listSyntheticProfiles").mockResolvedValue(PROFILE_CATALOG);
+      vi.spyOn(apiClient, "listAssessmentAdapters").mockResolvedValue([
+        { ...AUTHORIZED_LIVE_ADAPTER, enabled: false },
+      ]);
+
+      await renderWithAuth(<AssessmentDetailPage />, {
+        role: "analyst",
+        routePath: "/assessments/:id",
+        initialEntries: ["/assessments/assessment-1"],
+      });
+
+      expect(
+        await screen.findByRole("option", {
+          name: "Authorized Live Web & API Assessment (not enabled by server)",
+        }),
+      ).toBeDisabled();
+    });
+
   it("applies a data-only profile and links the findings into review", async () => {
     vi.spyOn(apiClient, "getAssessment").mockResolvedValue(DRAFT_DETAIL);
     vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue(SUMMARY);
@@ -494,6 +636,136 @@ describe("Assessment pages", () => {
     expect(screen.getByRole("link", { name: "Review findings" })).toHaveAttribute(
       "href",
       "/findings?assessment_id=assessment-1",
+    );
+  });
+
+  it("clears stale Lifecycle Action Failed error when retrying authorized_live run creation", async () => {
+    vi.spyOn(apiClient, "getAssessment").mockResolvedValue({
+      ...DETAIL,
+      status: "approved",
+    });
+    vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue({
+      ...SUMMARY,
+      status: "approved",
+    });
+    vi.spyOn(apiClient, "listAssessmentAuthorizations").mockResolvedValue([
+      {
+        id: "auth-1",
+        authorization_reference: "AUTH-LIVE-01",
+        evidence_reference: "EVID-LIVE-01",
+        authorized_party: "Operator",
+        purpose: "Authorized live assessment",
+        valid_from: "2026-12-01T00:00:00Z",
+        valid_until: "2027-01-01T00:00:00Z",
+        authorized_hostnames: ["auttokeys.com"],
+        ownership_verification_status: "verified",
+        evidence_metadata: { type: "authorization_letter" },
+        status: "approved",
+        created_by: "user-analyst-1",
+        reviewed_by: "user-admin-1",
+        reviewed_at: "2026-12-01T11:00:00Z",
+        review_note: "Verified",
+        created_at: "2026-12-01T10:00:00Z",
+        updated_at: "2026-12-01T11:00:00Z",
+      },
+    ]);
+    vi.spyOn(apiClient, "listSyntheticProfiles").mockResolvedValue(PROFILE_CATALOG);
+    vi.spyOn(apiClient, "getTarget").mockResolvedValue({
+      ...TARGET,
+      base_url: "https://auttokeys.com",
+      active_scope_policy: DETAIL.pinned_scope_policy,
+    });
+    vi.spyOn(apiClient, "listScopePolicies").mockResolvedValue([
+      {
+        ...DETAIL.pinned_scope_policy,
+        target_id: TARGET.id,
+        allowed_lab_identifiers: ["lab-01"],
+        allowed_hostnames: ["auttokeys.com"],
+        allowed_path_prefixes: ["/"],
+        excluded_paths: ["/admin"],
+        created_by: "user-admin-1",
+        reviewed_by: "user-admin-1",
+        reviewed_at: "2026-12-01T10:00:00Z",
+        review_note: "Approved",
+        revoked_by: null,
+        revoked_at: null,
+        revocation_reason: null,
+        created_at: "2026-12-01T10:00:00Z",
+        updated_at: "2026-12-01T10:00:00Z",
+      },
+    ]);
+    vi.spyOn(apiClient, "listAssessmentAdapters").mockResolvedValue([AUTHORIZED_LIVE_ADAPTER]);
+
+    const createSpy = vi
+      .spyOn(apiClient, "createAssessmentRun")
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce({
+        id: "run-live-1",
+        assessment_id: "assessment-1",
+        assessment_name: "Authorized live assessment",
+        target_id: TARGET.id,
+        run_number: 1,
+        status: "draft",
+        revision: 1,
+        created_by: "user-admin-1",
+        submitted_by: "user-admin-1",
+        approved_by: null,
+        approved_at: null,
+        scope_policy_id: "policy-1",
+        scope_policy_version: 3,
+        authorization_id: "auth-1",
+        execution_mode: "authorized_live" as never,
+        adapter_id: "authorized.live-http.v1",
+        local_fixture_id: null,
+        profile_id: "",
+        profile_version: "",
+        synthetic_fixture_id: "",
+        plan_hash: "a".repeat(64),
+        correlation_id: "corr-1",
+        idempotency_key: "idem-12345678",
+        current_attempt: 0,
+        requested_at: "2026-12-15T08:00:00Z",
+        queued_at: null,
+        started_at: null,
+        paused_at: null,
+        cancelling_at: null,
+        cancelled_at: null,
+        completed_at: null,
+        deadline_at: null,
+        cancel_reason: null,
+        failure_code: null,
+        created_at: "2026-12-15T08:00:00Z",
+        updated_at: "2026-12-15T08:00:00Z",
+      });
+
+    await renderWithAuth(<AssessmentDetailPage />, {
+      role: "admin",
+      routePath: "/assessments/:id",
+      initialEntries: ["/assessments/assessment-1"],
+    });
+    const user = userEvent.setup();
+    const modeSelect = await screen.findByRole("combobox", {
+      name: "Assessment execution mode",
+    });
+    await user.selectOptions(modeSelect, "authorized_live");
+
+    const createBtn = await screen.findByRole("button", {
+      name: "Create authorized live assessment run",
+    });
+    await user.click(createBtn);
+    expect(await screen.findByText("Run Creation Failed")).toBeInTheDocument();
+    expect(screen.queryByText("Lifecycle Action Failed")).not.toBeInTheDocument();
+    expect(screen.getByText("Failed to fetch")).toBeInTheDocument();
+
+    await user.click(createBtn);
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenLastCalledWith("assessment-1", {
+        execution_mode: "authorized_live",
+        selected_modules: UNIVERSAL_ASSESSMENT_MODULES.map((m) => m.id),
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByText("Run Creation Failed")).not.toBeInTheDocument(),
     );
   });
 });

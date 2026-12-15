@@ -30,9 +30,9 @@ from app.workers.celery_app import (
 from app.workers.outbox_dispatcher import (
     OutboxDispatcher,
     health_payload,
-    main as outbox_cli_main,
     run_outbox_dispatch_once,
 )
+from app.workers.outbox_dispatcher import main as outbox_cli_main
 from app.workers.tasks import worker_dispatch_outbox, worker_health
 from tests.conftest import TEST_JWT_SECRET, make_test_settings
 
@@ -59,6 +59,7 @@ def test_celery_app_is_json_only_and_health_allowlisted() -> None:
     assert app.conf.task_routes[SYNTHETIC_RUN_TASK_NAME]["queue"] == "recontact.queue"
     assert app.conf.task_routes[LOCAL_TASK_NAME]["queue"] == "recontact.queue"
     assert app.conf.task_routes["authorized_config.run"]["queue"] == "recontact.queue"
+    assert app.conf.task_routes["authorized_live.run"]["queue"] == "recontact.queue"
     assert app.conf.beat_schedule["dispatch-pending-outbox"]["task"] == OUTBOX_DISPATCH_TASK_NAME
     assert ALLOWED_TASK_NAMES == frozenset(
         {
@@ -67,6 +68,7 @@ def test_celery_app_is_json_only_and_health_allowlisted() -> None:
             "synthetic.run",
             "controlled_local.run",
             "authorized_config.run",
+            "authorized_live.run",
         }
     )
     assert validate_task_name(HEALTH_TASK_NAME) == "worker.health"

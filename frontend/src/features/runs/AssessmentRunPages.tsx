@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ShieldCheck } from "lucide-react";
+import { ArrowLeft, Check, Copy, ShieldCheck } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -13,6 +13,7 @@ import { EmptyState, ErrorState, LoadingSpinner } from "../../components/ui/Stat
 import { ApiClientError, apiClient } from "../../lib/apiClient";
 import { useAuth } from "../auth/AuthContext";
 import { assessmentRunStatusTone, runDispatchStatusTone } from "../../lib/statusBadges";
+import { UNIVERSAL_ASSESSMENT_MODULES, type ExecutionMode } from "../../types/governance";
 import type {
   AssessmentRunRead,
   AssessmentRunStatus,
@@ -119,13 +120,15 @@ function runColumns(): TableColumn<AssessmentRunRead>[] {
       header: "Execution Mode",
       render: (run) => (
         <Badge>
-          {run.execution_mode === "synthetic"
+          {(run.execution_mode as ExecutionMode) === "synthetic"
             ? "Synthetic (data-only)"
-            : run.execution_mode === "controlled_local"
+            : (run.execution_mode as ExecutionMode) === "controlled_local"
               ? "Controlled local fixture"
-              : run.execution_mode === "authorized_config"
+              : (run.execution_mode as ExecutionMode) === "authorized_config"
                 ? "Authorized HTTPS configuration"
-              : "Governance only"}
+                : (run.execution_mode as ExecutionMode) === "authorized_live"
+                  ? "Authorized live web & API"
+                  : "Governance only"}
         </Badge>
       ),
     },
@@ -392,6 +395,7 @@ export function AssessmentRunDetailPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [decisionRationale, setDecisionRationale] = useState("");
+  const [planHashCopied, setPlanHashCopied] = useState(false);
   const [cancelReason, setCancelReason] = useState("Operator requested cancellation.");
   const [recoveryReason, setRecoveryReason] = useState(
     "Worker task exited after the controlled-local execution deadline.",
@@ -408,15 +412,22 @@ export function AssessmentRunDetailPage() {
         : false;
     },
   });
+  const runMode = runQuery.data?.execution_mode as ExecutionMode | undefined;
   const adapterCatalogQuery = useQuery({
     queryKey: ["assessment-adapters"],
     queryFn: () => apiClient.listAssessmentAdapters(),
-    enabled: runQuery.data?.execution_mode === "authorized_config",
+    enabled: runMode === "authorized_config" || runMode === "authorized_live",
   });
   const authorizedConfigEnabled = adapterCatalogQuery.data?.some(
     (adapter) =>
       adapter.adapter_id === "authorized.https-config.v1" &&
       adapter.execution_mode === "authorized_config" &&
+      adapter.enabled,
+  ) ?? false;
+  const authorizedLiveEnabled = adapterCatalogQuery.data?.some(
+    (adapter) =>
+      adapter.adapter_id === "authorized.live-http.v1" &&
+      adapter.execution_mode === "authorized_live" &&
       adapter.enabled,
   ) ?? false;
   const refreshRun = async () => {
@@ -463,11 +474,13 @@ export function AssessmentRunDetailPage() {
     }),
     onSuccess: async () => {
       setActionMessage(
-        runQuery.data?.execution_mode === "controlled_local"
+        runMode === "controlled_local"
           ? "Controlled-local fixture run dispatched to the local queue."
-          : runQuery.data?.execution_mode === "authorized_config"
+          : runMode === "authorized_config"
             ? "Authorized HTTPS configuration run dispatched to the local queue."
-            : "Synthetic run dispatched to the local queue.",
+            : runMode === "authorized_live"
+              ? "Authorized live web & API assessment run dispatched to the local queue."
+              : "Synthetic run dispatched to the local queue.",
       );
       await refreshRun();
     },
@@ -564,13 +577,15 @@ export function AssessmentRunDetailPage() {
         <CardHeader><CardTitle>Controlled Run Actions</CardTitle></CardHeader>
         <CardContent className="space-y-3">
           <p className="text-xs text-text-secondary">
-            {run.execution_mode === "controlled_local"
+            {(run.execution_mode as ExecutionMode) === "controlled_local"
               ? "This run uses fixed read-only requests to the built-in internal fixture. No target-record URL is contacted."
-              : run.execution_mode === "authorized_architecture"
+              : (run.execution_mode as ExecutionMode) === "authorized_architecture"
                 ? "This mode is governance-only. No target execution adapter is enabled."
-                : run.execution_mode === "authorized_config"
+                : (run.execution_mode as ExecutionMode) === "authorized_config"
                   ? "This mode is limited to one read-only HTTPS GET to the exact approved hostname: no redirects, crawl, authentication, or state changes. The hostname must be covered by the approved authorization and active scope policy, and ownership must be independently verified. The default Compose worker is on an internal-only network with no external egress; external execution requires a separately reviewed egress path. Dispatch is available only while the server catalog enables the adapter."
-                : "Synthetic execution is data-only and makes no network requests."}
+                  : (run.execution_mode as ExecutionMode) === "authorized_live"
+                    ? "This mode performs bounded read-only live HTTP/API requests within the pinned scope policy's allowed hostnames, path prefixes, excluded paths, and rate limit. Dispatch is available only while the server catalog enables authorized.live-http.v1."
+                    : "Synthetic execution is data-only and makes no network requests."}
           </p>
           {(run.status === "draft" || run.status === "pending_approval") && (user?.role === "admin" || user?.role === "analyst") && (
             <div className="space-y-2">
@@ -581,6 +596,66 @@ export function AssessmentRunDetailPage() {
               )}
               {run.status === "pending_approval" && (
                 <>
+                  <div className="rounded-md border border-border bg-surface/60 p-3 space-y-3 text-xs">
+                    <p className="font-semibold text-text-primary">Approval Review Summary</p>
+                    <div className="grid gap-3 md:grid-cols-3">
+                      <div className="space-y-1">
+                        <p className="font-medium text-text-primary">Authorization</p>
+                        <p><span className="text-text-muted">Authorization ID:</span> <span className="break-all font-mono">{run.authorization_id ?? "None"}</span></p>
+                        <p><span className="text-text-muted">Submitted by:</span> <span className="break-all font-mono">{run.submitted_by}</span></p>
+                        {run.target_hostname && (
+                          <p><span className="text-text-muted">Target hostname:</span> <span className="font-mono">{run.target_hostname}</span></p>
+                        )}
+                      </div>
+                      <div className="space-y-1">
+                        <p className="font-medium text-text-primary">Scope</p>
+                        <p><span className="text-text-muted">Scope Policy ID:</span> <span className="break-all font-mono">{run.scope_policy_id}</span></p>
+                        <p><span className="text-text-muted">Scope policy version:</span> v{run.scope_policy_version}</p>
+                      </div>
+                      <div className="space-y-1">
+                        <p className="font-medium text-text-primary">Execution Configuration</p>
+                        <p><span className="text-text-muted">Mode:</span> {label(run.execution_mode)}</p>
+                        <p><span className="text-text-muted">Adapter:</span> <span className="font-mono">{run.adapter_id}</span></p>
+                        <p><span className="text-text-muted">Expected revision:</span> {run.revision}</p>
+                      </div>
+                    </div>
+                    <div className="space-y-1 border-t border-border pt-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-text-muted">Plan hash:</span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          onClick={async () => {
+                            await navigator.clipboard?.writeText(run.plan_hash);
+                            setPlanHashCopied(true);
+                          }}
+                        >
+                          {planHashCopied ? (
+                            <><Check className="h-3.5 w-3.5" aria-hidden="true" /> Copied</>
+                          ) : (
+                            <><Copy className="h-3.5 w-3.5" aria-hidden="true" /> Copy plan hash</>
+                          )}
+                        </Button>
+                      </div>
+                      <p className="break-all font-mono text-[11px] text-text-primary">{run.plan_hash}</p>
+                    </div>
+                    {run.selected_modules && run.selected_modules.length > 0 && (
+                      <div className="space-y-1 border-t border-border pt-2">
+                        <p className="text-text-muted">Selected modules ({run.selected_modules.length}):</p>
+                        <ul className="grid gap-1 sm:grid-cols-2">
+                          {run.selected_modules.map((modId) => {
+                            const modMeta = UNIVERSAL_ASSESSMENT_MODULES.find((m) => m.id === modId);
+                            return (
+                              <li key={modId} className="rounded border border-border bg-card px-2 py-1 text-text-primary">
+                                {modMeta ? `${modMeta.label} (${modId})` : modId}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
                   <label htmlFor="run-decision-rationale" className="block text-xs text-text-muted">Decision rationale</label>
                   <textarea
                     id="run-decision-rationale"
@@ -605,26 +680,38 @@ export function AssessmentRunDetailPage() {
             </div>
           )}
           {run.status === "approved" && user?.role === "admin" &&
-            run.execution_mode !== "authorized_architecture" &&
-            (run.execution_mode !== "authorized_config" || authorizedConfigEnabled) && (
+            (run.execution_mode as ExecutionMode) !== "authorized_architecture" &&
+            ((run.execution_mode as ExecutionMode) !== "authorized_config" || authorizedConfigEnabled) &&
+            ((run.execution_mode as ExecutionMode) !== "authorized_live" || authorizedLiveEnabled) && (
             <Button size="sm" loading={dispatchMutation.isPending} onClick={() => { setActionMessage(null); dispatchMutation.mutate(); }}>
-              Dispatch {run.execution_mode === "controlled_local"
+              Dispatch {(run.execution_mode as ExecutionMode) === "controlled_local"
                 ? "controlled-local fixture"
-                : run.execution_mode === "authorized_config"
+                : (run.execution_mode as ExecutionMode) === "authorized_config"
                   ? "authorized HTTPS configuration"
-                  : "synthetic"} run
+                  : (run.execution_mode as ExecutionMode) === "authorized_live"
+                    ? "authorized live web & API"
+                    : "synthetic"} run
             </Button>
           )}
-          {run.status === "approved" && run.execution_mode === "authorized_architecture" && (
+          {run.status === "approved" && (run.execution_mode as ExecutionMode) === "authorized_architecture" && (
             <p className="text-xs text-status-warning">Dispatch unavailable: external target execution is disabled.</p>
           )}
-          {run.status === "approved" && run.execution_mode === "authorized_config" && !authorizedConfigEnabled && (
+          {run.status === "approved" && (run.execution_mode as ExecutionMode) === "authorized_config" && !authorizedConfigEnabled && (
             <p className="text-xs text-status-warning">
               Dispatch unavailable: {adapterCatalogQuery.isLoading
                 ? "checking the server catalog."
                 : adapterCatalogQuery.isError
                   ? "the server catalog could not be verified."
                   : "the server catalog does not explicitly enable authorized.https-config.v1."}
+            </p>
+          )}
+          {run.status === "approved" && (run.execution_mode as ExecutionMode) === "authorized_live" && !authorizedLiveEnabled && (
+            <p className="text-xs text-status-warning">
+              Dispatch unavailable: {adapterCatalogQuery.isLoading
+                ? "checking the server catalog."
+                : adapterCatalogQuery.isError
+                  ? "the server catalog could not be verified."
+                  : "the server catalog does not explicitly enable authorized.live-http.v1."}
             </p>
           )}
           {["running", "paused"].includes(run.status) &&
@@ -719,7 +806,26 @@ export function AssessmentRunDetailPage() {
             <p><span className="text-text-muted">Approved target hostname:</span> <span className="font-mono">{run.target_hostname}</span></p>
           )}
           <p><span className="text-text-muted">Revision:</span> {run.revision}</p>
-          <p><span className="text-text-muted">Scope policy version:</span> {run.scope_policy_version}</p>
+          <p><span className="text-text-muted">Submitted by:</span> <span className="break-all font-mono">{run.submitted_by}</span></p>
+          <p><span className="text-text-muted">Authorization ID:</span> <span className="break-all font-mono">{run.authorization_id ?? "None"}</span></p>
+          <p><span className="text-text-muted">Scope Policy ID:</span> <span className="break-all font-mono">{run.scope_policy_id}</span></p>
+          <p><span className="text-text-muted">Scope policy version:</span> v{run.scope_policy_version}</p>
+          <p className="sm:col-span-2 lg:col-span-3"><span className="text-text-muted">Plan hash:</span> <span className="break-all font-mono">{run.plan_hash}</span></p>
+          {run.selected_modules && run.selected_modules.length > 0 && (
+            <div className="sm:col-span-2 lg:col-span-3 space-y-1">
+              <p className="text-text-muted">Selected modules ({run.selected_modules.length}):</p>
+              <ul className="flex flex-wrap gap-1.5">
+                {run.selected_modules.map((modId) => {
+                  const modMeta = UNIVERSAL_ASSESSMENT_MODULES.find((m) => m.id === modId);
+                  return (
+                    <li key={modId} className="rounded border border-border bg-surface px-2 py-0.5 text-text-primary">
+                      {modMeta ? modMeta.label : modId}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
           <p><span className="text-text-muted">Execution mode:</span> {label(run.execution_mode)}</p>
           <p><span className="text-text-muted">Adapter:</span> {run.adapter_id}</p>
           {run.execution_mode === "controlled_local" ? (
@@ -741,38 +847,108 @@ export function AssessmentRunDetailPage() {
           )}
         </CardContent>
       </Card>
-      {run.result_summary && (
-        <Card>
-          <CardHeader><CardTitle>Execution Result & Provenance</CardTitle></CardHeader>
-          <CardContent className="space-y-3">
-            <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
-              <p><span className="text-text-muted">Mode:</span> {String(run.result_summary.execution_mode ?? run.execution_mode)}</p>
-              <p><span className="text-text-muted">Provenance:</span> {String(run.result_summary.provenance ?? "not recorded")}</p>
-              <p><span className="text-text-muted">Requests:</span> {String(run.result_summary.request_count ?? 0)}</p>
-              <p><span className="text-text-muted">Network interaction:</span> {String(run.result_summary.network_interaction ?? false)}</p>
-            </div>
-            {Boolean(run.result_summary.checks && typeof run.result_summary.checks === "object") && (
-              <div className="grid gap-2 rounded-md border border-border bg-surface/50 p-3 text-xs sm:grid-cols-2">
-                {Object.entries(run.result_summary.checks as Record<string, unknown>).map(([checkKey, checkVal]) => (
-                  <div key={checkKey} className="space-y-0.5">
-                    <span className="font-medium text-text-primary">{label(checkKey)}:</span>{" "}
-                    <span className="font-mono text-text-secondary">
-                      {typeof checkVal === "object" && checkVal !== null && "status" in checkVal
-                        ? String((checkVal as { status: unknown }).status)
-                        : Array.isArray(checkVal)
-                          ? `${checkVal.length} item(s)`
-                          : String(checkVal)}
-                    </span>
-                  </div>
-                ))}
+      {run.result_summary && (() => {
+        const summary = run.result_summary as Record<string, unknown>;
+        const actualRequestsMade = Number(summary.actual_requests_made ?? summary.request_count ?? 0);
+        const successfulRequests = Number(summary.successful_requests ?? 0);
+        const failedRequests = Number(summary.failed_requests ?? 0);
+        const skippedRequests = Number(summary.skipped_requests ?? 0);
+        const evidenceCounts = (summary.evidence_counts && typeof summary.evidence_counts === "object"
+          ? summary.evidence_counts
+          : {}) as Record<string, unknown>;
+        const liveEvidenceCount = Number(
+          summary.live_evidence_count ?? evidenceCounts.live_evidence ?? summary.live_evidence ?? 0,
+        );
+        const inferredFindingsCount = Number(
+          summary.inferred_findings_count ?? evidenceCounts.inferred_findings ?? summary.inferred_findings ?? 0,
+        );
+        const fixtureOnlyChecksCount = Number(
+          summary.fixture_only_checks_count ?? evidenceCounts.fixture_only_checks ?? summary.fixture_only_checks ?? 0,
+        );
+        const requestsExecuted = Array.isArray(summary.requests_executed)
+          ? (summary.requests_executed as Array<Record<string, unknown>>)
+          : [];
+
+        return (
+          <Card>
+            <CardHeader><CardTitle>Execution Result & Provenance</CardTitle></CardHeader>
+            <CardContent className="space-y-3">
+              {actualRequestsMade === 0 && (
+                <div className="rounded-md border border-border bg-surface/70 px-3 py-2 text-xs font-medium text-text-primary">
+                  No live requests made
+                </div>
+              )}
+              <div className="grid gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                <p><span className="text-text-muted">Mode:</span> {String(summary.execution_mode ?? run.execution_mode)}</p>
+                <p><span className="text-text-muted">Provenance:</span> {String(summary.provenance ?? "not recorded")}</p>
+                <p><span className="text-text-muted">Network interaction:</span> {String(summary.network_interaction ?? false)}</p>
+                <p><span className="text-text-muted">Actual requests made:</span> {actualRequestsMade}</p>
+                <p><span className="text-text-muted">Successful requests:</span> {successfulRequests}</p>
+                <p><span className="text-text-muted">Failed requests:</span> {failedRequests}</p>
+                <p><span className="text-text-muted">Skipped requests:</span> {skippedRequests}</p>
+                <p><span className="text-text-muted">Live evidence:</span> {liveEvidenceCount}</p>
+                <p><span className="text-text-muted">Inferred findings:</span> {inferredFindingsCount}</p>
+                <p><span className="text-text-muted">Fixture-only checks:</span> {fixtureOnlyChecksCount}</p>
               </div>
-            )}
-            <pre className="max-h-96 overflow-auto rounded-md border border-border bg-surface p-3 text-xs text-text-secondary">
-              {JSON.stringify(run.result_summary, null, 2)}
-            </pre>
-          </CardContent>
-        </Card>
-      )}
+              {requestsExecuted.length > 0 && (
+                <div className="overflow-x-auto rounded-md border border-border">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="border-b border-border bg-surface text-text-muted">
+                      <tr>
+                        <th className="px-3 py-2 font-medium">Method</th>
+                        <th className="px-3 py-2 font-medium">URL</th>
+                        <th className="px-3 py-2 font-medium">Status Code</th>
+                        <th className="px-3 py-2 font-medium">Outcome</th>
+                        <th className="px-3 py-2 font-medium">Reason</th>
+                        <th className="px-3 py-2 font-medium">Elapsed (ms)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {requestsExecuted.map((req, index) => (
+                        <tr key={`${String(req.url ?? index)}-${index}`}>
+                          <td className="px-3 py-2 font-mono">{String(req.method ?? "—")}</td>
+                          <td className="px-3 py-2 font-mono break-all">{String(req.url ?? "—")}</td>
+                          <td className="px-3 py-2 font-mono">
+                            {req.status_code !== undefined && req.status_code !== null ? String(req.status_code) : "—"}
+                          </td>
+                          <td className="px-3 py-2">{String(req.outcome ?? "—")}</td>
+                          <td className="px-3 py-2 text-text-secondary">
+                            {req.reason !== undefined && req.reason !== null && String(req.reason) !== ""
+                              ? String(req.reason)
+                              : "—"}
+                          </td>
+                          <td className="px-3 py-2 font-mono">
+                            {req.elapsed_ms !== undefined && req.elapsed_ms !== null ? String(req.elapsed_ms) : "—"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+              {Boolean(summary.checks && typeof summary.checks === "object") && (
+                <div className="grid gap-2 rounded-md border border-border bg-surface/50 p-3 text-xs sm:grid-cols-2">
+                  {Object.entries(summary.checks as Record<string, unknown>).map(([checkKey, checkVal]) => (
+                    <div key={checkKey} className="space-y-0.5">
+                      <span className="font-medium text-text-primary">{label(checkKey)}:</span>{" "}
+                      <span className="font-mono text-text-secondary">
+                        {typeof checkVal === "object" && checkVal !== null && "status" in checkVal
+                          ? String((checkVal as { status: unknown }).status)
+                          : Array.isArray(checkVal)
+                            ? `${checkVal.length} item(s)`
+                            : String(checkVal)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <pre className="max-h-96 overflow-auto rounded-md border border-border bg-surface p-3 text-xs text-text-secondary">
+                {JSON.stringify(summary, null, 2)}
+              </pre>
+            </CardContent>
+          </Card>
+        );
+      })()}
       <Card>
         <CardHeader><CardTitle>Dispatch Status</CardTitle></CardHeader>
         <CardContent><DispatchStatus runId={run.id} /></CardContent>

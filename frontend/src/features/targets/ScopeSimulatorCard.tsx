@@ -102,8 +102,10 @@ export function ScopeSimulatorCard({ targetId, baseUrl }: ScopeSimulatorCardProp
 
       <CardContent className="space-y-4">
         <p className="rounded border border-border bg-surface px-3 py-2 text-xs text-text-secondary">
-          Evaluates inert simulated metadata against the target&apos;s stored governance policy on
-          the backend. Zero HTTP requests, DNS lookups, or target probes are performed.
+          <span className="font-medium text-text-primary">Simulator only:</span> This notice
+          applies only to the Scope Governance Simulator. It evaluates inert simulated metadata
+          against the target&apos;s stored governance policy on the backend—zero HTTP requests, DNS
+          lookups, or target probes are performed here.
         </p>
 
         {apiError && <ErrorState title="Simulation Error" message={apiError} />}

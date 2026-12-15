@@ -364,3 +364,84 @@ For each generated `report_id` and `format` in `("pdf", "html", "json", "markdow
 1. Call `GET http://127.0.0.1:8010/api/v1/reports/{report_id}/content/{format}` with `Authorization: Bearer <token>` and `X-Workspace-ID: 4abc741c-eb01-4142-b8aa-beefe24957fc`.
 2. Verify HTTP `200`, `Content-Disposition: attachment`, non-zero byte length matching `report_artifacts.byte_size`, and SHA-256 matching `report_artifacts.sha256`.
 3. Verify in the Frontend UI (`http://127.0.0.1:5175`) under **Runs**, **Findings**, and **Reports** that provenance, CVSS/confidence, and downloaded artifacts match.
+
+---
+
+## 17. Authorized Final Live E2E Acceptance Execution (2026-12-15)
+
+### 17.1 Pre-Flight & Fresh Database Backup
+- **Pre-Flight Verified:** Active Compose project `rtm-secondpc`, database `recontact_matrix_secondpc`, target `9ad138ed-c6d3-44b7-942a-f57ee0d5bbcb` (`http://controlled-fixture:8081`), ScopePolicy `743cb2ad-6590-4196-a521-aaa45595f678` (`["/web/config", "/api/openapi.json"]`).
+- **Fresh Pre-Live Backup Created:** `storage\db-backups\rtm_secondpc_pre_live_20261215.dump` (`224,785` bytes, `pg_dump -Fc`, `pg_restore --list` verified `476` TOC lines). Existing backups untouched.
+
+### 17.2 Worker Startup & Shutdown Evidence
+- Temporarily set `WORKER_ENABLED=true` in `.env`, recreated `rtm-secondpc-backend-1`, and started `rtm-secondpc-worker-1` (`Up (healthy)`).
+- Worker Celery banner confirmed queue `recontact.queue` and **only** the 5 allowlisted tasks (`authorized_config.run`, `controlled_local.run`, `synthetic.run`, `worker.dispatch_outbox`, `worker.health`).
+- After verification, stopped and removed `rtm-secondpc-worker-1`, restored `WORKER_ENABLED=false` in `.env`, and recreated `rtm-secondpc-backend-1` (`WORKER_ENABLED: False`).
+
+### 17.3 Single Controlled-Local Acceptance Execution & Bug Fix
+- **Assessment ID:** `25f64bd9-cd55-40a4-adf4-9f0d68bba38c` (submitted by Analyst `arsalan@gmail.com`, approved & started by Admin `khanghere@gmail.com`).
+- **Authorization ID:** `47e89fbc-06d5-48ae-83ed-84cf0d46aba8` (`local_fixture_consent`, `evidence_reference = USER-AUTH-20261215-CONTROLLED-FIXTURE`, verified by Admin).
+- **Run ID:** `01a0a218-3080-4463-81ef-c5c9615d047c` (`controlled_local`, `controlled_web_api_v1`), submitted by Analyst, approved & dispatched by Admin.
+- **Outbox Dispatch:** `python -m app.workers.outbox_dispatcher --limit 10` → `outbox.dispatch.completed batch_count=1 dispatched=1 failed=0 retried=0` (`run_dispatch_outbox` `7d366b02-b5f3-4a6a-9cf3-c4c4ea180f8f` `status=delivered`, `attempt_count=1`).
+- **Run Result:** `status = completed`, `requests = 2` (`/web/config`, `/api/openapi.json`), `findings_created = 8`.
+- **Report Renderer Fix During Live E2E:** Report generation initially failed with `KeyError: 'title'` in `PdfReportRenderer` because `sanitize_mapping(document)` in `backend/app/services/report_renderers.py` defaulted to `max_bytes=8192` and truncated the 8-finding `ReportDocument`. Fixed all 4 renderers to pass `max_bytes=None` (matching `phase5_report_service.py`), verified `test_phase5_report_renderers.py` (`4 passed`), and restarted `rtm-secondpc-backend-1`.
+
+### 17.4 Database Row Counts (Before vs. After) & Persistence Verification
+| Table | Before Live Run | After Live Run |
+|---|---:|---:|
+| `assessments` | 0 | 2 (`512792ad-...` 0-run + `25f64bd9-...` live E2E) |
+| `assessment_runs` | 0 | 1 (`01a0a218-...`, `completed`, `controlled_local`) |
+| `run_dispatch_outbox` | 0 | 1 (`7d366b02-...`, `delivered`, `attempt_count=1`) |
+| `findings` | 0 | 8 (5 with `check_id`) |
+| `finding_evidence` | 0 | 8 |
+| `finding_score_assessments` | 0 | 8 (`automated-cvss31-v1`, `cvss_score=0.0`, 6 `tentative`, 2 `confirmed`) |
+| `assessment_snapshots` | 0 | 2 (latest `616c9783-...`, `snapshot_version=1`) |
+| `assessment_finding_snapshots` | 0 | 8 |
+| `report_records` / `report_artifacts` | 0 | 8 (4 from initial 0-run assessment + 4 from live E2E) |
+
+### 17.5 Live E2E Report Download Verification (`25f64bd9-cd55-40a4-adf4-9f0d68bba38c`)
+| Format | Report ID | Bytes | SHA-256 (HTTP Download == `report_artifacts.sha256`) |
+|---|---|---:|---|
+| `pdf` | `a6abc414-02eb-4929-b2ee-b4a34b83d3b8` | 4,186 | `ee4683bddb794f06c04aa8b1c1d0ebd018c7ae2a6a730d2a2abb58baaed3be1a` |
+| `html` | `cdb14ac7-fc83-4754-9fe1-8474a002b13e` | 5,421 | `58ed36d4aeaece548138a598c621100a35b1bac883988dbdf823dfd8ebb664e6` |
+| `json` | `26709a95-75ea-4b3b-95b7-c6fdfd926212` | 13,857 | `e6d830934cf1361047cdcc52962d4a8b0e1f720cf5ff622997608ea92d7512fc` |
+| `markdown` | `e8f783d6-56e3-4ebb-9337-aa8fea82d794` | 4,730 | `02b8411acbbbce8c2b95559efe50980b7fb1270e51c03118f22fa4b1aabb315f` |
+
+Verified `e2e-26709a95-75ea-4b3b-95b7-c6fdfd926212.json` contains `title: "SecondPC Controlled-Local Live E2E - Technical Security Report"`, `8` findings, `cvss_score: 0.0`, and `confidence: "tentative"`.
+
+### 17.6 Final Honest Completion Percentage
+**100%** of the authorized second-PC controlled-local API automated assessment workflow (all 12 mandatory acceptance criteria verified with live PostgreSQL, Celery worker, outbox, and 4-format report download evidence; `WORKER_ENABLED=False` restored and no pending outbox tasks remaining).
+
+---
+
+## 18. Universal Live Assessment Engine (2026-12-15)
+
+### 18.1 Architecture & Modules Implemented
+- **Alembic Migration `0017_universal_live` (`backend/alembic/versions/20261215_0017_universal_live_assessment.py`):**
+  - Extended `ck_assessment_runs_assessment_run_execution_mode_allowed` to include `'authorized_live'`.
+  - Added `selected_modules` (`JSONB`) to `assessment_runs` (model + schemas updated in `backend/app/models/assessment_run.py` and `backend/app/schemas/assessment_run.py`).
+  - Applied cleanly to `recontact_matrix_secondpc`; verified `alembic_version = 0017_universal_live`.
+- **Universal Live HTTP Engine (`backend/app/services/universal_http_engine.py`):**
+  - Target-independent bounded HTTP/HTTPS execution engine (`UniversalHttpEngine`, `HttpExecutionPolicy`) enforcing `GET`/`HEAD`/`OPTIONS` only, exact hostname/port/path-prefix/excluded-path checks, redirect rejection (`follow_redirects=False`, `redirect_rejected`), DNS resolution + public IP validation (`is_global` for external targets; private lab IPs allowed only when `host:port` is in `allowed_lab_identifiers`, always rejecting link-local/metadata `169.254.0.0/16`), <=5s timeout, 64 KB response cap, and conservative rate limiting (`>= 0.2s` / `1.0 / max_requests_per_sec`).
+- **8 Reusable Assessment Modules (`backend/app/services/universal_assessment_modules.py`):**
+  - `http_security_headers`, `tls_configuration`, `cors_configuration`, `openapi_discovery`, `api_auth_metadata`, `api_response_configuration`, `rate_limit_observation`, and `safe_endpoint_discovery`.
+  - Every finding explicitly separates `evidence_provenance`: `"live_observed"`, `"inferred"`, or `"fixture_only"`.
+- **Adapter, Executor, Outbox & Worker (`authorized_live_contract.py`, `authorized_live_adapter.py`, `authorized_live_run_executor.py`, `authorized_live_tasks.py`, `celery_app.py`, `outbox_dispatcher.py`, `assessment_adapters.py`, `assessment_run_service.py`, `run_dispatch_service.py`):**
+  - Registered `authorized.live-http.v1` (`execution_mode="authorized_live"`, `enabled=True`) in `ADAPTER_REGISTRY` and `adapter_catalog()`, and added `authorized_live.run` to `ALLOWED_TASK_NAMES`.
+- **Frontend Universal Workflow & Accurate Reporting (`frontend/src/types/governance.ts`, `AssessmentPages.tsx`, `AssessmentRunPages.tsx`, `ScopePolicySection.tsx`):**
+  - Added `authorized_live` run creation with module checkboxes (`UNIVERSAL_ASSESSMENT_MODULES`) and **Execution Plan Review** (target, pinned scope policy, allowed/excluded paths, rate limit, selected modules).
+  - Updated `AssessmentRunDetailPage` to explicitly show `"No live requests made"` whenever `actual_requests_made === 0`, display `actual_requests_made`, `successful_requests`, `failed_requests`, `skipped_requests`, separated `Live evidence` / `Inferred findings` / `Fixture-only checks` counts, and render the `requests_executed` table.
+  - Updated `ScopePolicySection.tsx` to display an explicit maker-checker notice (`Separate admin approval required (cannot self-approve)`) when an admin views a pending draft they created themselves.
+- **Documentation:** Created [UNIVERSAL_ASSESSMENT_ENGINE.md](UNIVERSAL_ASSESSMENT_ENGINE.md).
+
+### 18.2 Regression Verification Results
+- **Backend (`docker exec rtm-secondpc-backend-1 python -m pytest tests/test_universal_live_engine.py tests/test_assessment_check_engine.py tests/test_controlled_local_assessment.py tests/test_controlled_browser_crawler.py tests/test_queue_infrastructure.py tests/test_cvss31.py tests/test_phase5_report_renderers.py tests/test_phase5_contracts.py tests/test_rest_api_assessment.py tests/test_inventory_parsers.py tests/test_config.py tests/test_database_identity.py tests/test_hostnames.py -q`):**
+  - **111 passed, 6 skipped** (`36.83s`; 6 PG integration tests skipped without `TEST_DATABASE_URL`).
+- **Frontend (`docker exec rtm-secondpc-frontend-1`):**
+  - `npm run lint` (`tsc --noEmit`): **Passed** (`0` errors).
+  - `AssessmentPages.test.tsx`: **11/11 passed**.
+  - `AssessmentRunPages.test.tsx`: **10/10 passed**.
+  - `Phase5Pages.test.tsx`: **4/4 passed**.
+  - `TargetDetailAndScope.test.tsx`: **5/5 passed**.
+  - `npm run build` (`tsc -b && vite build`): **Passed** (`2m 57s`).
+- **Runtime Safety State:** `WORKER_ENABLED = False`, `http://127.0.0.1:8010/api/v1/health/ready` → `{"status":"ready",...}`, no external targets contacted, no Git commits or pushes performed.

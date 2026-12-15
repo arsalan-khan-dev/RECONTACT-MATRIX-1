@@ -38,9 +38,12 @@ describe("Phase 3 API client", () => {
       }),
     );
 
-    await expect(
-      apiClient.downloadReport("bed06938-1c79-4519-89bc-0e58cef33218", "pdf"),
-    ).resolves.toBeInstanceOf(Blob);
+    const blob = await apiClient.downloadReport(
+      "bed06938-1c79-4519-89bc-0e58cef33218",
+      "pdf",
+    );
+    expect(blob.size).toBe(4);
+    expect(blob.type).toBe("application/pdf");
 
     expect(fetchSpy).toHaveBeenCalledWith(
       expect.stringContaining(

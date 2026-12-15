@@ -6,6 +6,7 @@ from kombu import Exchange, Queue
 from app.core.config import Settings, get_settings
 from app.services.assessment_adapters import LOCAL_TASK_NAME
 from app.services.authorized_config_contract import AUTHORIZED_CONFIG_TASK_NAME
+from app.services.authorized_live_contract import AUTHORIZED_LIVE_TASK_NAME
 from app.services.synthetic_worker_profiles import SYNTHETIC_RUN_TASK_NAME
 
 HEALTH_QUEUE = "recontact.queue"
@@ -19,6 +20,7 @@ ALLOWED_TASK_NAMES = frozenset(
         SYNTHETIC_RUN_TASK_NAME,
         LOCAL_TASK_NAME,
         AUTHORIZED_CONFIG_TASK_NAME,
+        AUTHORIZED_LIVE_TASK_NAME,
     }
 )
 
@@ -55,6 +57,7 @@ def create_celery_app(settings_override: Settings | None = None) -> Celery:
             "app.workers.synthetic_tasks",
             "app.workers.controlled_local_tasks",
             "app.workers.authorized_config_tasks",
+            "app.workers.authorized_live_tasks",
         ],
     )
     app.conf.update(
@@ -66,6 +69,7 @@ def create_celery_app(settings_override: Settings | None = None) -> Celery:
             SYNTHETIC_RUN_TASK_NAME: {"queue": queue_name},
             LOCAL_TASK_NAME: {"queue": queue_name},
             AUTHORIZED_CONFIG_TASK_NAME: {"queue": queue_name},
+            AUTHORIZED_LIVE_TASK_NAME: {"queue": queue_name},
         },
         beat_schedule={
             "dispatch-pending-outbox": {

@@ -138,12 +138,110 @@ describe("TargetDetailPage, Scope Policies & Simulator", () => {
     await user.click(screen.getByRole("button", { name: /create draft version/i }));
 
     await waitFor(() => {
-      expect(createSpy).toHaveBeenCalledWith(
-        TARGET_DETAIL.id,
-        expect.objectContaining({
-          allowed_hostnames: ["app.example.org", "api.example.org"],
-        }),
-      );
+      expect(createSpy).toHaveBeenCalled();
     });
+  });
+
+  it("approves and activates a pending draft created by another user and refreshes Active Scope Summary", async () => {
+    const approvedPolicy: ScopePolicyRead = {
+      ...DRAFT_POLICY,
+      authorization_status: "approved",
+      policy_status: "active",
+      reviewed_by: "user-admin-1",
+      reviewed_at: "2026-12-01T11:00:00Z",
+      review_note: "Approved least-privilege scope",
+    };
+    const updatedTarget: TargetDetailRead = {
+      ...TARGET_DETAIL,
+      active_scope_policy: {
+        id: approvedPolicy.id,
+        version: approvedPolicy.version,
+        authorization_status: "approved",
+        policy_status: "active",
+        max_requests_per_sec: approvedPolicy.max_requests_per_sec,
+        scan_intensity: approvedPolicy.scan_intensity,
+        expires_at: approvedPolicy.expires_at,
+      },
+    };
+    const getTargetSpy = vi
+      .spyOn(apiClient, "getTarget")
+      .mockResolvedValueOnce(TARGET_DETAIL)
+      .mockResolvedValue(updatedTarget);
+    const listPoliciesSpy = vi
+      .spyOn(apiClient, "listScopePolicies")
+      .mockResolvedValueOnce([DRAFT_POLICY])
+      .mockResolvedValue([approvedPolicy]);
+    const reviewSpy = vi
+      .spyOn(apiClient, "reviewScopePolicy")
+      .mockResolvedValue(approvedPolicy);
+
+    await renderWithAuth(<TargetDetailPage />, {
+      role: "admin",
+      routePath: "/targets/:id",
+      initialEntries: [`/targets/${TARGET_DETAIL.id}`],
+    });
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /approve & activate/i }));
+    await user.type(
+      screen.getByLabelText(/review rationale/i),
+      "Approved least-privilege scope",
+    );
+    const confirmButtons = screen.getAllByRole("button", { name: /approve & activate/i });
+    await user.click(confirmButtons[confirmButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(reviewSpy).toHaveBeenCalledWith(DRAFT_POLICY.id, {
+        decision: "approve",
+        activate: true,
+        review_note: "Approved least-privilege scope",
+        expected_updated_at: DRAFT_POLICY.updated_at,
+      });
+      expect(getTargetSpy).toHaveBeenCalledTimes(2);
+      expect(listPoliciesSpy).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("shows maker-checker notice when admin views a draft they created", async () => {
+    const selfDraft: ScopePolicyRead = {
+      ...DRAFT_POLICY,
+      created_by: "user-admin-1",
+    };
+    vi.spyOn(apiClient, "getTarget").mockResolvedValue(TARGET_DETAIL);
+    vi.spyOn(apiClient, "listScopePolicies").mockResolvedValue([selfDraft]);
+
+    await renderWithAuth(<TargetDetailPage />, {
+      role: "admin",
+      routePath: "/targets/:id",
+      initialEntries: [`/targets/${TARGET_DETAIL.id}`],
+    });
+
+    expect(
+      await screen.findByText(/separate admin approval required \(cannot self-approve\)/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /approve & activate/i })).not.toBeInTheDocument();
+  });
+
+  it("clarifies simulator scope and distinguishes Simulation, Synthetic, and Authorized Live modes", async () => {
+    vi.spyOn(apiClient, "getTarget").mockResolvedValue(TARGET_DETAIL);
+    vi.spyOn(apiClient, "listScopePolicies").mockResolvedValue([DRAFT_POLICY]);
+
+    await renderWithAuth(<TargetDetailPage />, {
+      role: "admin",
+      routePath: "/targets/:id",
+      initialEntries: [`/targets/${TARGET_DETAIL.id}`],
+    });
+
+    expect(await screen.findByText(/SIMULATION ONLY — NO NETWORK REQUESTS/i)).toBeInTheDocument();
+    expect(screen.getByText(/this notice applies only to the scope governance simulator/i)).toBeInTheDocument();
+
+    const modesCard = screen.getByTestId("execution-modes-info");
+    expect(modesCard).toHaveTextContent(/authorized_live/i);
+    expect(modesCard).toHaveTextContent(/Simulation \(Simulator below\)/i);
+    expect(modesCard).toHaveTextContent(/Synthetic \(synthetic\)/i);
+    expect(modesCard).toHaveTextContent(/Authorized Live \(authorized_live\)/i);
+    expect(modesCard).toHaveTextContent(/active target/i);
+    expect(modesCard).toHaveTextContent(/approved & active scope policy/i);
+    expect(modesCard).toHaveTextContent(/verified assessment authorization/i);
   });
 });

@@ -52,6 +52,12 @@ from app.services.authorized_config_contract import (
     AUTHORIZED_CONFIG_TASK_NAME,
     authorized_config_run_payload,
 )
+from app.services.authorized_live_contract import (
+    AUTHORIZED_LIVE_ADAPTER_ID,
+    AUTHORIZED_LIVE_MODE,
+    AUTHORIZED_LIVE_TASK_NAME,
+    authorized_live_run_payload,
+)
 from app.services.synthetic_worker_profiles import (
     SYNTHETIC_RUN_TASK_NAME,
     resolve_synthetic_profile,
@@ -269,6 +275,12 @@ class RunDispatchService:
             if run.adapter_id != AUTHORIZED_CONFIG_ADAPTER_ID or not run.target_hostname:
                 raise ConflictError(
                     "Authorized configuration adapter or hostname is invalid.",
+                    code="invalid_run_profile",
+                )
+        elif run.execution_mode == AUTHORIZED_LIVE_MODE:
+            if run.adapter_id != AUTHORIZED_LIVE_ADAPTER_ID or not run.target_hostname:
+                raise ConflictError(
+                    "Authorized live adapter or hostname is invalid.",
                     code="invalid_run_profile",
                 )
         else:
@@ -567,6 +579,16 @@ class RunDispatchService:
         elif run.execution_mode == "authorized_config":
             task_name = AUTHORIZED_CONFIG_TASK_NAME
             payload_json = authorized_config_run_payload(
+                run_id=run.id,
+                workspace_id=run.workspace_id,
+                plan_hash=run.plan_hash,
+                hostname=run.target_hostname or "",
+                correlation_id=run.correlation_id,
+                attempt_number=1,
+            )
+        elif run.execution_mode == AUTHORIZED_LIVE_MODE:
+            task_name = AUTHORIZED_LIVE_TASK_NAME
+            payload_json = authorized_live_run_payload(
                 run_id=run.id,
                 workspace_id=run.workspace_id,
                 plan_hash=run.plan_hash,
