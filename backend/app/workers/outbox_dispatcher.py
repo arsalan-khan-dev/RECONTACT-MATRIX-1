@@ -1,5 +1,6 @@
 """Bounded PostgreSQL outbox publisher for allowlisted worker tasks."""
 
+import argparse
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -7,6 +8,9 @@ from celery import Celery
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings, get_settings
+from app.core.logging import get_logger
+from app.db.session import get_session_factory
 from app.models.assessment_run import AssessmentRun
 from app.models.run_dispatch import RunDispatchOutbox, RunDispatchStatus
 from app.services.assessment_adapters import (
@@ -28,6 +32,7 @@ from app.workers.celery_app import (
 
 MAX_PAYLOAD_FIELDS = 8
 MAX_PAYLOAD_BYTES = 4096
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -196,6 +201,13 @@ class OutboxDispatcher:
                     failed += 1
 
         self.db.commit()
+        logger.info(
+            "outbox.dispatch.completed",
+            dispatched=dispatched,
+            failed=failed,
+            retried=retried,
+            batch_count=len(rows),
+        )
         return DispatchResult(
             dispatched=dispatched,
             failed=failed,
@@ -216,3 +228,70 @@ def dispatch_pending_outbox(
 
 
 reconcile_pending_outbox = dispatch_pending_outbox
+
+
+def run_outbox_dispatch_once(
+    *,
+    limit: int | None = None,
+    settings_override: Settings | None = None,
+    app: Celery | None = None,
+) -> dict[str, int | str]:
+    """Run one bounded outbox dispatch pass using a managed database session."""
+    settings = settings_override or get_settings()
+    if not settings.WORKER_ENABLED:
+        logger.info(
+            "outbox.dispatch.skipped",
+            reason="worker_disabled",
+            dispatched=0,
+            failed=0,
+            retried=0,
+        )
+        return {
+            "status": "skipped",
+            "reason": "worker_disabled",
+            "dispatched": 0,
+            "failed": 0,
+            "retried": 0,
+        }
+
+    db = get_session_factory()()
+    try:
+        result = OutboxDispatcher(db=db, app=app or celery_app).dispatch_pending(limit)
+        logger.info(
+            "outbox.dispatch.runner_completed",
+            dispatched=result.dispatched,
+            failed=result.failed,
+            retried=result.retried,
+        )
+        return {
+            "status": "ok",
+            "dispatched": result.dispatched,
+            "failed": result.failed,
+            "retried": result.retried,
+        }
+    except Exception:
+        db.rollback()
+        logger.exception("outbox.dispatch.runner_failed")
+        raise
+    finally:
+        db.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for dispatching pending outbox rows."""
+    parser = argparse.ArgumentParser(
+        description="Dispatch pending run_dispatch_outbox rows to Celery."
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Maximum number of pending outbox rows to dispatch in this run.",
+    )
+    args = parser.parse_args(argv)
+    run_outbox_dispatch_once(limit=args.limit)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

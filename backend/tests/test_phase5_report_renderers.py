@@ -61,3 +61,34 @@ def test_markdown_and_html_renderers_escape_and_label_provenance() -> None:
 def test_pdf_renderer_produces_pdf_document() -> None:
     rendered = PdfReportRenderer().render(_document())
     assert rendered.startswith(b"%PDF")
+
+
+def test_all_renderers_include_cvss_score_and_confidence(monkeypatch) -> None:
+    doc = _document()
+
+    json_out = JsonReportRenderer().render(doc).decode("utf-8")
+    assert '"cvss_score": 5.0' in json_out
+    assert '"confidence": "tentative"' in json_out
+
+    md_out = MarkdownReportRenderer().render(doc).decode("utf-8")
+    assert "CVSS v3.1: `5.0` (medium)" in md_out
+    assert "Confidence: `tentative`" in md_out
+
+    html_out = HtmlReportRenderer().render(doc).decode("utf-8")
+    assert "CVSS v3.1: 5.0 (medium)" in html_out
+    assert "Confidence: tentative" in html_out
+
+    drawn_lines: list[str] = []
+    from reportlab.pdfgen.canvas import Canvas
+
+    orig_draw_string = Canvas.drawString
+
+    def capture_draw_string(self, x: float, y: float, text: str, *args, **kwargs) -> None:
+        drawn_lines.append(text)
+        orig_draw_string(self, x, y, text, *args, **kwargs)
+
+    monkeypatch.setattr(Canvas, "drawString", capture_draw_string)
+    pdf_out = PdfReportRenderer().render(doc)
+    assert pdf_out.startswith(b"%PDF")
+    assert any("CVSS 3.1: 5.0 (medium)" in line for line in drawn_lines)
+    assert any("Confidence: tentative" in line for line in drawn_lines)

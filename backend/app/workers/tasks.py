@@ -6,7 +6,13 @@ No HTTP, DNS, subprocess, scanner, browser, credential, or target APIs are impor
 from datetime import UTC, datetime
 
 from app.core.correlation import is_valid_correlation_id
-from app.workers.celery_app import HEALTH_TASK_NAME, celery_app, validate_task_name
+from app.workers.celery_app import (
+    HEALTH_TASK_NAME,
+    OUTBOX_DISPATCH_TASK_NAME,
+    celery_app,
+    validate_task_name,
+)
+from app.workers.outbox_dispatcher import run_outbox_dispatch_once
 
 
 def _safe_correlation_id(correlation_id: str | None) -> str | None:
@@ -51,3 +57,16 @@ def worker_health(
 health_check = worker_health
 health_task = worker_health
 ping = worker_health
+
+
+@celery_app.task(
+    name=OUTBOX_DISPATCH_TASK_NAME,
+    bind=False,
+    ignore_result=True,
+    soft_time_limit=20,
+    time_limit=30,
+)
+def worker_dispatch_outbox(limit: int | None = None) -> dict[str, int | str]:
+    """Dispatch pending outbox rows via OutboxDispatcher when worker dispatch is enabled."""
+    validate_task_name(OUTBOX_DISPATCH_TASK_NAME)
+    return run_outbox_dispatch_once(limit=limit)

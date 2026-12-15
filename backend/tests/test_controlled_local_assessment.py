@@ -119,9 +119,15 @@ def test_controlled_local_adapter_is_bounded_and_reports_fixture_provenance() ->
         openapi_document=OPENAPI_FIXTURE,
     )
     validated_paths: list[str] = []
+
+    def allow_fixed_only(path: str) -> None:
+        if path not in LOCAL_FIXTURE_PATHS:
+            raise AppError("Out of scope.", code="scope_authorization_denied", status_code=403)
+        validated_paths.append(path)
+
     result = ControlledLocalAdapter(transport=transport).execute(
         fixture_id=LOCAL_FIXTURE_ID,
-        validate_scope=validated_paths.append,
+        validate_scope=allow_fixed_only,
         is_cancelled=lambda: False,
     )
 
@@ -138,6 +144,10 @@ def test_controlled_local_adapter_is_bounded_and_reports_fixture_provenance() ->
     assert checks["hsts"]["status"] == "not_applicable"
     assert checks["openapi"]["valid"] is True
     assert checks["endpoint_inventory"][0]["method"] == "get"
+    assert checks["openapi_runtime_probing"]["probed_operations"] == []
+    assert [
+        item["path"] for item in checks["openapi_runtime_probing"]["skipped_out_of_scope"]
+    ] == ["/health", "/records/{recordId}"]
     assert checks["authentication_metadata"]["status"] == "present"
     assert checks["authentication_metadata"]["protected_operation_count"] == 1
     assert checks["access_control_metadata"]["status"] == "documented"
@@ -148,7 +158,11 @@ def test_controlled_local_adapter_is_bounded_and_reports_fixture_provenance() ->
     }
     assert len(result["observations"]) == 6
     assert "web.security_headers.missing" in observation_ids
-    assert "rest.openapi.operation_security_unapplied" in observation_ids
+    assert "rest.openapi.operation_security_unapplied" not in observation_ids
+    assert any(
+        str(item["affected_component"]).endswith("/api/openapi.json")
+        for item in result["observations"]
+    )
     assert all(
         item["check_id"] and item["check_version"] and item["observed_at"]
         for item in result["observations"]
@@ -163,9 +177,14 @@ def test_dispatched_controlled_local_adapter_uses_only_two_fixed_gets(
     monkeypatch.setattr(LOCAL_ADAPTER, "_transport", transport)
     validated_paths: list[str] = []
 
+    def allow_fixed_only(path: str) -> None:
+        if path not in LOCAL_FIXTURE_PATHS:
+            raise AppError("Out of scope.", code="scope_authorization_denied", status_code=403)
+        validated_paths.append(path)
+
     result = LOCAL_ADAPTER.execute(
         fixture_id=LOCAL_FIXTURE_ID,
-        validate_scope=validated_paths.append,
+        validate_scope=allow_fixed_only,
         is_cancelled=lambda: False,
     )
 
@@ -300,6 +319,196 @@ def test_controlled_local_adapter_reports_auth_and_access_metadata_without_repla
     )
     assert [request.url.path for request in requests] == list(LOCAL_FIXTURE_PATHS)
     assert all(request.method == "GET" for request in requests)
+
+
+def test_controlled_local_adapter_probes_approved_openapi_operations_safely(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.services.assessment_adapters.time.sleep", lambda _seconds: None)
+    requests: list[httpx.Request] = []
+    document = {
+        "openapi": "3.1.0",
+        "info": {"title": "Probed API", "version": "1.0.0"},
+        "paths": {
+            "/health": {
+                "get": {"responses": {"200": {"description": "ok"}}},
+                "head": {"responses": {"200": {"description": "ok"}}},
+            },
+            "/extra": {
+                "options": {"responses": {"200": {"description": "ok"}}},
+            },
+        },
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path == "/web/config":
+            return httpx.Response(200, headers={"content-type": "text/html"}, content=b"<html></html>", request=request)
+        if request.url.path == "/api/openapi.json":
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/json"},
+                content=json.dumps(document).encode(),
+                request=request,
+            )
+        if request.url.path == "/health":
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/json", "allow": "GET, HEAD"},
+                content=b'{"status":"ok"}' if request.method == "GET" else b"",
+                request=request,
+            )
+        return httpx.Response(200, request=request)
+
+    approved = {*LOCAL_FIXTURE_PATHS, "/health", "/extra"}
+
+    def validate_scope(path: str) -> None:
+        if path not in approved:
+            raise AppError("Out of scope.", code="scope_authorization_denied", status_code=403)
+
+    result = ControlledLocalAdapter(transport=httpx.MockTransport(handler)).execute(
+        fixture_id=LOCAL_FIXTURE_ID,
+        validate_scope=validate_scope,
+        is_cancelled=lambda: False,
+    )
+
+    assert [(req.method, req.url.path) for req in requests] == [
+        ("GET", "/web/config"),
+        ("GET", "/api/openapi.json"),
+        ("GET", "/health"),
+        ("HEAD", "/health"),
+    ]
+    assert result["request_count"] == 4
+    probing = result["checks"]["openapi_runtime_probing"]
+    assert probing["request_budget"] == 2
+    assert probing["requests_used"] == 2
+    assert probing["budget_exhausted"] is True
+    assert [op["method"] for op in probing["probed_operations"]] == ["GET", "HEAD"]
+    assert all(op["status_code"] == 200 for op in probing["probed_operations"])
+    assert result["checks"]["safe_http_methods"]["methods_executed"] == ["GET", "HEAD"]
+
+
+def test_controlled_local_adapter_skips_out_of_scope_openapi_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.services.assessment_adapters.time.sleep", lambda _seconds: None)
+    document = {
+        "openapi": "3.1.0",
+        "info": {"title": "Scoped API", "version": "1.0.0"},
+        "paths": {
+            "/admin": {"get": {"responses": {"200": {"description": "admin"}}}},
+            "/records/{recordId}": {
+                "get": {
+                    "parameters": [
+                        {
+                            "name": "recordId",
+                            "in": "path",
+                            "required": True,
+                            "schema": {"type": "string"},
+                        }
+                    ],
+                    "responses": {"200": {"description": "record"}},
+                }
+            },
+        },
+    }
+    transport, requests = _mock_fixture_transport(openapi_document=document)
+
+    def allow_fixed_only(path: str) -> None:
+        if path not in LOCAL_FIXTURE_PATHS:
+            raise AppError("Out of scope.", code="scope_authorization_denied", status_code=403)
+
+    result = ControlledLocalAdapter(transport=transport).execute(
+        fixture_id=LOCAL_FIXTURE_ID,
+        validate_scope=allow_fixed_only,
+        is_cancelled=lambda: False,
+    )
+
+    assert [req.url.path for req in requests] == list(LOCAL_FIXTURE_PATHS)
+    assert result["request_count"] == 2
+    probing = result["checks"]["openapi_runtime_probing"]
+    assert probing["probed_operations"] == []
+    assert probing["skipped_out_of_scope"] == [
+        {"method": "GET", "path": "/admin", "reason": "out_of_scope"},
+        {"method": "GET", "path": "/records/{recordId}", "reason": "out_of_scope"},
+    ]
+
+
+def test_controlled_local_adapter_never_executes_unsafe_openapi_methods(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.services.assessment_adapters.time.sleep", lambda _seconds: None)
+    document = {
+        "openapi": "3.1.0",
+        "info": {"title": "Unsafe Methods API", "version": "1.0.0"},
+        "paths": {
+            "/records": {
+                "post": {"responses": {"201": {"description": "created"}}},
+                "delete": {"responses": {"204": {"description": "deleted"}}},
+            },
+            "/health": {
+                "options": {"responses": {"200": {"description": "ok"}}},
+            },
+        },
+    }
+    transport, requests = _mock_fixture_transport(openapi_document=document)
+    result = ControlledLocalAdapter(transport=transport).execute(
+        fixture_id=LOCAL_FIXTURE_ID,
+        validate_scope=lambda _path: None,
+        is_cancelled=lambda: False,
+    )
+
+    assert [(req.method, req.url.path) for req in requests] == [
+        ("GET", "/web/config"),
+        ("GET", "/api/openapi.json"),
+        ("OPTIONS", "/health"),
+    ]
+    probing = result["checks"]["openapi_runtime_probing"]
+    assert probing["unsupported_methods"] == [
+        {"method": "POST", "path": "/records", "reason": "unsafe_http_method"},
+        {"method": "DELETE", "path": "/records", "reason": "unsafe_http_method"},
+    ]
+    assert [op["method"] for op in probing["probed_operations"]] == ["OPTIONS"]
+
+
+def test_controlled_local_adapter_rejects_redirects_during_openapi_probing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("app.services.assessment_adapters.time.sleep", lambda _seconds: None)
+    requests: list[httpx.Request] = []
+    document = {
+        "openapi": "3.1.0",
+        "info": {"title": "Redirect API", "version": "1.0.0"},
+        "paths": {
+            "/health": {"get": {"responses": {"200": {"description": "ok"}}}},
+        },
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path == "/web/config":
+            return httpx.Response(200, headers={"content-type": "text/html"}, content=b"<html></html>", request=request)
+        if request.url.path == "/api/openapi.json":
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/json"},
+                content=json.dumps(document).encode(),
+                request=request,
+            )
+        return httpx.Response(
+            302,
+            headers={"location": "https://external.invalid/"},
+            request=request,
+        )
+
+    adapter = ControlledLocalAdapter(transport=httpx.MockTransport(handler))
+    with pytest.raises(AdapterExecutionError, match="Redirects are not allowed"):
+        adapter.execute(
+            fixture_id=LOCAL_FIXTURE_ID,
+            validate_scope=lambda _path: None,
+            is_cancelled=lambda: False,
+        )
+    assert [req.url.path for req in requests] == ["/web/config", "/api/openapi.json", "/health"]
 
 
 def test_local_dispatch_payload_rejects_arbitrary_destinations() -> None:

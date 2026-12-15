@@ -27,7 +27,7 @@ class JsonReportRenderer:
     format = "json"
 
     def render(self, document: ReportDocument) -> bytes:
-        safe = sanitize_mapping(document)
+        safe = sanitize_mapping(document, max_bytes=None)
         return (json.dumps(safe, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode(
             "utf-8"
         )
@@ -40,7 +40,7 @@ class MarkdownReportRenderer:
         def esc(value: object) -> str:
             return sanitize_string(str(value), max_length=4000).replace("|", "\\|")
 
-        safe = sanitize_mapping(document)
+        safe = sanitize_mapping(document, max_bytes=None)
         assessment = safe.get("assessment", {})
         findings = safe.get("findings", [])
         if not isinstance(assessment, dict):
@@ -120,7 +120,7 @@ class HtmlReportRenderer:
     format = "html"
 
     def render(self, document: ReportDocument) -> bytes:
-        safe = sanitize_mapping(document)
+        safe = sanitize_mapping(document, max_bytes=None)
         execution = safe.get("execution", {})
         if not isinstance(execution, dict):
             execution = {}
@@ -164,6 +164,12 @@ Status: {{ finding.status | e }}</p>
 Affected URL: {{ finding.affected_url | e }} |
 Observed: {{ finding.observed_at | e }}</p>
 {% endif %}
+{% if finding.get('cvss_score') is not none %}
+<p>CVSS v{{ finding.cvss_version | e }}: {{ finding.cvss_score | e }} ({{ finding.cvss_severity | e }})</p>
+{% endif %}
+{% if finding.confidence %}
+<p>Confidence: {{ finding.confidence | e }}</p>
+{% endif %}
 <p>Remediation: {{ finding.remediation_guidance | e }}</p>
 </section>{% endfor %}</body></html>"""
         )
@@ -176,7 +182,7 @@ class PdfReportRenderer:
     def render(self, document: ReportDocument) -> bytes:
         from io import BytesIO
 
-        safe = sanitize_mapping(document)
+        safe = sanitize_mapping(document, max_bytes=None)
         execution = safe.get("execution", {})
         if not isinstance(execution, dict):
             execution = {}
@@ -243,6 +249,8 @@ class PdfReportRenderer:
                     f"CVSS {finding.get('cvss_version')}: "
                     f"{finding['cvss_score']} ({finding.get('cvss_severity')})"
                 )
+            if finding.get("confidence"):
+                line(f"Confidence: {finding['confidence']}")
             line(f"Remediation: {finding['remediation_guidance']}")
         canvas.save()
         return output.getvalue()

@@ -401,6 +401,12 @@ export function AssessmentRunDetailPage() {
     queryKey: ["assessment-run", runId],
     queryFn: () => apiClient.getAssessmentRun(runId),
     enabled: Boolean(runId),
+    refetchInterval: (query) => {
+      const st = query.state.data?.status;
+      return st && ["queued", "dispatching", "running", "pause_requested", "resume_requested", "cancelling"].includes(st)
+        ? 3000
+        : false;
+    },
   });
   const adapterCatalogQuery = useQuery({
     queryKey: ["assessment-adapters"],
@@ -690,12 +696,12 @@ export function AssessmentRunDetailPage() {
               </Button>
             </div>
           )}
-          {(submitMutation.isError || approveMutation.isError || dispatchMutation.isError || cancelMutation.isError || recoverMutation.isError) && (
+          {(submitMutation.isError || approveMutation.isError || dispatchMutation.isError || cancelMutation.isError || recoverMutation.isError || pauseMutation.isError || resumeMutation.isError) && (
             <ErrorState
               title="Run Action Failed"
               message={
-                (submitMutation.error || approveMutation.error || dispatchMutation.error || cancelMutation.error || recoverMutation.error) instanceof Error
-                  ? ((submitMutation.error || approveMutation.error || dispatchMutation.error || cancelMutation.error || recoverMutation.error) as Error).message
+                (submitMutation.error || approveMutation.error || dispatchMutation.error || cancelMutation.error || recoverMutation.error || pauseMutation.error || resumeMutation.error) instanceof Error
+                  ? ((submitMutation.error || approveMutation.error || dispatchMutation.error || cancelMutation.error || recoverMutation.error || pauseMutation.error || resumeMutation.error) as Error).message
                   : "Unable to update the run."
               }
             />
@@ -745,6 +751,22 @@ export function AssessmentRunDetailPage() {
               <p><span className="text-text-muted">Requests:</span> {String(run.result_summary.request_count ?? 0)}</p>
               <p><span className="text-text-muted">Network interaction:</span> {String(run.result_summary.network_interaction ?? false)}</p>
             </div>
+            {Boolean(run.result_summary.checks && typeof run.result_summary.checks === "object") && (
+              <div className="grid gap-2 rounded-md border border-border bg-surface/50 p-3 text-xs sm:grid-cols-2">
+                {Object.entries(run.result_summary.checks as Record<string, unknown>).map(([checkKey, checkVal]) => (
+                  <div key={checkKey} className="space-y-0.5">
+                    <span className="font-medium text-text-primary">{label(checkKey)}:</span>{" "}
+                    <span className="font-mono text-text-secondary">
+                      {typeof checkVal === "object" && checkVal !== null && "status" in checkVal
+                        ? String((checkVal as { status: unknown }).status)
+                        : Array.isArray(checkVal)
+                          ? `${checkVal.length} item(s)`
+                          : String(checkVal)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
             <pre className="max-h-96 overflow-auto rounded-md border border-border bg-surface p-3 text-xs text-text-secondary">
               {JSON.stringify(run.result_summary, null, 2)}
             </pre>

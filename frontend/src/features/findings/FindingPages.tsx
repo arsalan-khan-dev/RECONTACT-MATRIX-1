@@ -30,6 +30,7 @@ import type {
   FindingSeverity,
   FindingStatus,
 } from "../../types/phase3";
+import type { FindingScoreRead } from "../../types/phase4";
 
 const PAGE_SIZE = 10;
 const RiskDistributionCharts = lazy(() =>
@@ -351,6 +352,11 @@ export function FindingDetailPage() {
     queryFn: () => apiClient.getFinding(id),
     enabled: Boolean(id),
   });
+  const scoresQuery = useQuery({
+    queryKey: ["finding-scores", id],
+    queryFn: () => apiClient.getFindingScores(id),
+    enabled: Boolean(id),
+  });
   const refresh = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["finding", id] }),
@@ -403,6 +409,7 @@ export function FindingDetailPage() {
   }
 
   const finding = detailQuery.data;
+  const latestScore = scoresQuery.data?.[0] as (FindingScoreRead & { calculator_version?: string }) | undefined;
   const validTransitions = TRANSITIONS[finding.status].filter((candidate) => candidate !== "accepted_risk" || isAdmin);
   const actionErrorView = actionError ? (
     isForbidden(actionError) ? <PermissionDenied message="Your role is not permitted to perform this finding or evidence action." /> : (
@@ -442,6 +449,13 @@ export function FindingDetailPage() {
             <p><span className="text-text-muted">Risk score (recorded):</span> {finding.risk_score ?? "Not provided"}</p>
             <p><span className="text-text-muted">Reviewed:</span> {finding.reviewed_at ? new Date(finding.reviewed_at).toLocaleString() : "—"}</p>
           </div>
+          {latestScore && (
+            <div className="grid gap-3 text-xs sm:grid-cols-3">
+              <p><span className="text-text-muted">Latest CVSS:</span> {latestScore.cvss_version} · {latestScore.cvss_score} ({latestScore.cvss_severity})</p>
+              <p><span className="text-text-muted">Confidence:</span> {latestScore.confidence ?? "—"}</p>
+              <p><span className="text-text-muted">Calculator version:</span> <code>{latestScore.calculator_version ?? "—"}</code></p>
+            </div>
+          )}
           {finding.source_profile_id && finding.source_fixture_id && (
             <div className="grid gap-3 text-xs sm:grid-cols-3">
               <p><span className="text-text-muted">Source profile:</span> <code>{finding.source_profile_id}</code></p>

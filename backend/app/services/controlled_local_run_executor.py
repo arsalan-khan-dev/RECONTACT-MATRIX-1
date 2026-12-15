@@ -36,7 +36,10 @@ from app.services.assessment_adapters import (
 )
 from app.services.assessment_run_service import AssessmentRunService
 from app.services.evidence_service import compute_canonical_integrity_hash
-from app.services.security_intelligence_service import SecurityIntelligenceService
+from app.services.security_intelligence_service import (
+    SecurityIntelligenceService,
+    default_cvss31_vector_for_severity,
+)
 
 LOCAL_EXECUTION_MAX_SECONDS = 30
 
@@ -147,12 +150,20 @@ def _store_observations(
                 else None
             ),
         )
+        raw_cvss_vector = item.get("cvss_vector")
+        severity_str = str(item["severity"])
+        if raw_cvss_vector is not None:
+            cvss_vector: str | None = str(raw_cvss_vector)
+        elif severity_str.lower() != "info":
+            cvss_vector = default_cvss31_vector_for_severity(severity_str)
+        else:
+            cvss_vector = None
         records.append(
             FindingImportRecord(
                 source_record_id=str(item["source_record_id"]),
                 title=str(item["title"]),
                 category=str(item["category"]),
-                severity=str(item["severity"]),
+                severity=severity_str,
                 affected_component=str(item["affected_component"]),
                 check_id=str(item["check_id"]) if item.get("check_id") else None,
                 check_version=str(item["check_version"]) if item.get("check_version") else None,
@@ -166,6 +177,7 @@ def _store_observations(
                 ),
                 description=str(item["description"]),
                 remediation_guidance=str(item["remediation_guidance"]),
+                cvss_vector=cvss_vector,
                 confidence=str(item["confidence"]),
                 confidence_basis=str(item["confidence_basis"]),
                 evidence=[evidence],

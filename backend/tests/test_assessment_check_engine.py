@@ -49,3 +49,33 @@ def test_openapi_check_engine_reports_metadata_only_authentication() -> None:
     assert len(results) == 1
     assert results[0].check_id == "rest.openapi.security_schemes_missing"
     assert "Runtime authentication was not tested" in results[0].summary
+
+
+def test_openapi_check_engine_respects_top_level_security_inheritance() -> None:
+    document = {
+        "openapi": "3.1.0",
+        "components": {
+            "securitySchemes": {"FixtureBearer": {"type": "http", "scheme": "bearer"}}
+        },
+        "security": [{"FixtureBearer": []}],
+        "paths": {
+            "/health": {
+                "get": {
+                    "security": [],
+                    "responses": {"200": {"description": "ok"}},
+                }
+            },
+            "/records/{recordId}": {
+                "get": {
+                    "responses": {"200": {"description": "ok"}},
+                }
+            },
+        },
+    }
+
+    results = run_openapi_metadata_checks(
+        document,
+        affected_url="http://controlled-fixture:8081/api/openapi.json",
+    )
+
+    assert results == []

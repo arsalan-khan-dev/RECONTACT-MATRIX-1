@@ -11,6 +11,7 @@ from uuid import UUID
 
 import httpx
 
+from app.core.exceptions import AppError
 from app.models.synthetic_inventory import InventoryDocumentFormat
 from app.services.assessment_check_engine import (
     run_openapi_metadata_checks,
@@ -29,11 +30,12 @@ LOCAL_FIXTURE_SCOPE_IDENTIFIER = "controlled-fixture:8081"
 LOCAL_FIXTURE_BASE_URL = "http://controlled-fixture:8081"
 LOCAL_FIXTURE_PATHS = ("/web/config", "/api/openapi.json")
 LOCAL_TASK_NAME = "controlled_local.run"
-LOCAL_MAX_REQUESTS = 2
+LOCAL_MAX_REQUESTS = 4
 LOCAL_TOTAL_MAX_REQUESTS = 4
 LOCAL_TIMEOUT_SECONDS = 1.0
 LOCAL_MAX_RESPONSE_BYTES = 64 * 1024
 LOCAL_MIN_REQUEST_INTERVAL_SECONDS = 1.0
+SAFE_OPENAPI_PROBE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 AUTHORIZED_ADAPTER_ID = "authorized.architecture.unavailable.v1"
 _PLAN_HASH_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
@@ -234,77 +236,21 @@ class ControlledLocalAdapter:
             validate_scope(path)
             last_request_at = time.monotonic()
 
-        with httpx.Client(
-            base_url=LOCAL_FIXTURE_BASE_URL,
-            transport=self._transport,
-            timeout=LOCAL_TIMEOUT_SECONDS,
-            follow_redirects=False,
-            trust_env=False,
-            max_redirects=0,
-        ) as client:
+        with self._build_client() as client:
             for path in LOCAL_FIXTURE_PATHS:
                 if is_cancelled():
                     raise AdapterCancelled()
                 validate_bounded_scope(path)
-                try:
-                    with client.stream(
-                        "GET",
-                        path,
-                        headers={"Accept": "application/json, text/html"},
-                    ) as streamed:
-                        if streamed.is_redirect:
-                            raise AdapterExecutionError(
-                                "redirect_rejected",
-                                "Redirects are not allowed for controlled fixtures.",
-                            )
-                        if (
-                            streamed.url.scheme != "http"
-                            or streamed.url.host != "controlled-fixture"
-                            or streamed.url.port != 8081
-                        ):
-                            raise AdapterExecutionError(
-                                "destination_rejected",
-                                "The response destination is not the fixed fixture.",
-                            )
-                        if streamed.status_code != 200:
-                            raise AdapterExecutionError(
-                                "fixture_response_invalid",
-                                "The controlled fixture returned an unexpected response status.",
-                            )
-                        chunks: list[bytes] = []
-                        response_size = 0
-                        for chunk in streamed.iter_bytes():
-                            response_size += len(chunk)
-                            if response_size > LOCAL_MAX_RESPONSE_BYTES:
-                                raise AdapterExecutionError(
-                                    "response_too_large",
-                                    "The controlled fixture response exceeded its limit.",
-                                )
-                            chunks.append(chunk)
-                        response = httpx.Response(
-                            streamed.status_code,
-                            headers=streamed.headers,
-                            content=b"".join(chunks),
-                            request=streamed.request,
-                        )
-                except httpx.TimeoutException as exc:
-                    raise AdapterExecutionError(
-                        "fixture_timeout", "The controlled fixture exceeded the request timeout."
-                    ) from exc
-                except httpx.RequestError as exc:
-                    raise AdapterExecutionError(
-                        "fixture_unavailable", "The controlled fixture could not be reached."
-                    ) from exc
-                responses[path] = response
+                responses[path] = self._request_bounded(
+                    client,
+                    "GET",
+                    path,
+                    require_status_200=True,
+                )
 
         web_response = responses["/web/config"]
         headers = web_response.headers
-        security_headers = {
-            "content-security-policy": headers.get("content-security-policy") is not None,
-            "x-content-type-options": headers.get("x-content-type-options") is not None,
-            "referrer-policy": headers.get("referrer-policy") is not None,
-            "permissions-policy": headers.get("permissions-policy") is not None,
-        }
+        security_headers = self._security_headers_summary(headers)
         cookies = web_response.headers.get_list("set-cookie")
         cookie_attributes = self._cookie_attributes(cookies)
         method_configuration = self._method_configuration(headers.get("allow", ""))
@@ -319,6 +265,21 @@ class ControlledLocalAdapter:
         endpoint_inventory = self._normalize_endpoint_inventory(operations)
         auth_metadata = self._authentication_metadata(endpoint_inventory)
         access_control_metadata = self._access_control_metadata(endpoint_inventory)
+        max_probe_requests = (
+            0
+            if self._browser_crawler is not None
+            else max(0, LOCAL_MAX_REQUESTS - len(responses))
+        )
+        openapi_runtime_probing = self._probe_openapi_operations(
+            operations=operations,
+            validate_bounded_scope=validate_bounded_scope,
+            is_cancelled=is_cancelled,
+            max_requests=max_probe_requests,
+        )
+        probed_methods = {
+            str(item["method"]) for item in openapi_runtime_probing["probed_operations"]
+        }
+        method_configuration["methods_executed"] = sorted({"GET", *probed_methods})
 
         observations: list[dict[str, object]] = []
         for header_name, present in security_headers.items():
@@ -424,6 +385,13 @@ class ControlledLocalAdapter:
             observation = check_result.as_observation()
             if str(observation["source_record_id"]) not in existing_source_ids:
                 observations.append(observation)
+                existing_source_ids.add(str(observation["source_record_id"]))
+        for api_header_check in run_web_response_checks(api_response):
+            observation = api_header_check.as_observation()
+            observation["source_record_id"] = f"{observation['source_record_id']}-openapi"
+            if str(observation["source_record_id"]) not in existing_source_ids:
+                observations.append(observation)
+                existing_source_ids.add(str(observation["source_record_id"]))
 
         browser_crawl: dict[str, object] | None = None
         if self._browser_crawler is not None:
@@ -444,7 +412,7 @@ class ControlledLocalAdapter:
             "provenance": "controlled_local_fixture",
             "network_interaction": True,
             "network_boundary": self.manifest.network_boundary,
-            "request_count": len(responses),
+            "request_count": len(responses) + int(openapi_runtime_probing["requests_used"]),
             "checks": {
                 "https_enforcement": {
                     "status": "not_assessed",
@@ -464,6 +432,7 @@ class ControlledLocalAdapter:
                     "external_references_accepted": False,
                 },
                 "endpoint_inventory": endpoint_inventory,
+                "openapi_runtime_probing": openapi_runtime_probing,
                 "authentication_metadata": auth_metadata,
                 "access_control_metadata": access_control_metadata,
                 "redirects_followed": 0,
@@ -484,6 +453,163 @@ class ControlledLocalAdapter:
             )
             result["browser_crawl"] = browser_crawl
         return result
+
+    def _build_client(self) -> httpx.Client:
+        return httpx.Client(
+            base_url=LOCAL_FIXTURE_BASE_URL,
+            transport=self._transport,
+            timeout=LOCAL_TIMEOUT_SECONDS,
+            follow_redirects=False,
+            trust_env=False,
+            max_redirects=0,
+        )
+
+    @staticmethod
+    def _security_headers_summary(headers: httpx.Headers) -> dict[str, bool]:
+        return {
+            "content-security-policy": headers.get("content-security-policy") is not None,
+            "x-content-type-options": headers.get("x-content-type-options") is not None,
+            "referrer-policy": headers.get("referrer-policy") is not None,
+            "permissions-policy": headers.get("permissions-policy") is not None,
+        }
+
+    @staticmethod
+    def _request_bounded(
+        client: httpx.Client,
+        method: str,
+        path: str,
+        *,
+        require_status_200: bool = True,
+    ) -> httpx.Response:
+        try:
+            with client.stream(
+                method,
+                path,
+                headers={"Accept": "application/json, text/html"},
+            ) as streamed:
+                if streamed.is_redirect:
+                    raise AdapterExecutionError(
+                        "redirect_rejected",
+                        "Redirects are not allowed for controlled fixtures.",
+                    )
+                if (
+                    streamed.url.scheme != "http"
+                    or streamed.url.host != "controlled-fixture"
+                    or streamed.url.port != 8081
+                ):
+                    raise AdapterExecutionError(
+                        "destination_rejected",
+                        "The response destination is not the fixed fixture.",
+                    )
+                if require_status_200 and streamed.status_code != 200:
+                    raise AdapterExecutionError(
+                        "fixture_response_invalid",
+                        "The controlled fixture returned an unexpected response status.",
+                    )
+                chunks: list[bytes] = []
+                response_size = 0
+                for chunk in streamed.iter_bytes():
+                    response_size += len(chunk)
+                    if response_size > LOCAL_MAX_RESPONSE_BYTES:
+                        raise AdapterExecutionError(
+                            "response_too_large",
+                            "The controlled fixture response exceeded its limit.",
+                        )
+                    chunks.append(chunk)
+                return httpx.Response(
+                    streamed.status_code,
+                    headers=streamed.headers,
+                    content=b"".join(chunks),
+                    request=streamed.request,
+                )
+        except httpx.TimeoutException as exc:
+            raise AdapterExecutionError(
+                "fixture_timeout", "The controlled fixture exceeded the request timeout."
+            ) from exc
+        except httpx.RequestError as exc:
+            raise AdapterExecutionError(
+                "fixture_unavailable", "The controlled fixture could not be reached."
+            ) from exc
+
+    def _probe_openapi_operations(
+        self,
+        *,
+        operations: list[dict[str, object]],
+        validate_bounded_scope: ScopeValidator,
+        is_cancelled: CancellationCheck,
+        max_requests: int,
+    ) -> dict[str, object]:
+        probed_operations: list[dict[str, object]] = []
+        skipped_out_of_scope: list[dict[str, str]] = []
+        unsupported_methods: list[dict[str, str]] = []
+        budget_exhausted = False
+
+        with self._build_client() as client:
+            for operation in operations:
+                if is_cancelled():
+                    raise AdapterCancelled()
+                method = str(operation["method"].value).upper()
+                path = str(operation["path"])
+                if method not in SAFE_OPENAPI_PROBE_METHODS:
+                    unsupported_methods.append(
+                        {
+                            "method": method,
+                            "path": path,
+                            "reason": "unsafe_http_method",
+                        }
+                    )
+                    continue
+                if len(probed_operations) >= max_requests:
+                    budget_exhausted = True
+                    continue
+                try:
+                    validate_bounded_scope(path)
+                except AdapterCancelled:
+                    raise
+                except (AppError, ValueError, PermissionError, AdapterExecutionError):
+                    skipped_out_of_scope.append(
+                        {
+                            "method": method,
+                            "path": path,
+                            "reason": "out_of_scope",
+                        }
+                    )
+                    continue
+                if "{" in path or "}" in path:
+                    skipped_out_of_scope.append(
+                        {
+                            "method": method,
+                            "path": path,
+                            "reason": "unresolved_path_parameters",
+                        }
+                    )
+                    continue
+
+                response = self._request_bounded(
+                    client,
+                    method,
+                    path,
+                    require_status_200=False,
+                )
+                probed_operations.append(
+                    {
+                        "method": method,
+                        "path": path,
+                        "status_code": response.status_code,
+                        "content_type": response.headers.get("content-type"),
+                        "allow": response.headers.get("allow"),
+                        "security_headers": self._security_headers_summary(response.headers),
+                    }
+                )
+
+        return {
+            "probed_operations": probed_operations,
+            "skipped_out_of_scope": skipped_out_of_scope,
+            "unsupported_methods": unsupported_methods,
+            "request_budget": max_requests,
+            "requests_used": len(probed_operations),
+            "budget_exhausted": budget_exhausted,
+        }
 
     @staticmethod
     def _cookie_attributes(cookies: list[str]) -> list[dict[str, bool]]:

@@ -234,7 +234,11 @@ def run_openapi_metadata_checks(document: dict[str, Any], *, affected_url: str) 
     if not isinstance(document, dict):
         return results
 
-    declared_schemes = document.get("components", {}).get("securitySchemes", {})
+    declared_schemes = (
+        document.get("components", {}).get("securitySchemes", {})
+        or document.get("securityDefinitions", {})
+    )
+    top_level_security = document.get("security")
     protected_operations = 0
     operation_count = 0
     for path_item in document.get("paths", {}).values():
@@ -246,8 +250,10 @@ def run_openapi_metadata_checks(document: dict[str, Any], *, affected_url: str) 
             if not isinstance(operation, dict):
                 continue
             operation_count += 1
-            security = operation.get("security")
-            if security:
+            effective_security = (
+                operation.get("security") if "security" in operation else top_level_security
+            )
+            if effective_security:
                 protected_operations += 1
 
     if not declared_schemes:

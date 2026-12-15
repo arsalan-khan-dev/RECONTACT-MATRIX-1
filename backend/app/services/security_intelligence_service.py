@@ -4,6 +4,7 @@ import hashlib
 import json
 import unicodedata
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Protocol
 from uuid import UUID
 
@@ -19,7 +20,7 @@ from app.core.exceptions import (
 from app.core.sanitization import sanitize_string
 from app.models.assessment import Assessment, AssessmentStatus
 from app.models.audit_log import AuditOutcome
-from app.models.finding import Finding, FindingOrigin, FindingSeverity
+from app.models.finding import Finding, FindingOrigin, FindingSeverity, RiskPriority
 from app.models.finding_evidence import FindingEvidence
 from app.models.security_intelligence import (
     AssessmentAuthorization,
@@ -50,6 +51,33 @@ from app.services.audit_service import AuditService
 from app.services.cvss31 import calculate_cvss31_base_score
 from app.services.evidence_service import compute_canonical_integrity_hash
 from app.services.gemini_service import GeminiService, GeminiServiceError
+
+MANUAL_CALCULATOR_VERSION = "cvss31-v1"
+AUTOMATED_CALCULATOR_VERSION = "automated-cvss31-v1"
+
+_DEFAULT_PASSIVE_CVSS31_VECTORS: dict[FindingSeverity, str] = {
+    FindingSeverity.INFO: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N",
+    FindingSeverity.LOW: "CVSS:3.1/AV:N/AC:H/PR:N/UI:R/S:U/C:L/I:N/A:N",
+    FindingSeverity.MEDIUM: "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:U/C:L/I:N/A:N",
+    FindingSeverity.HIGH: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
+    FindingSeverity.CRITICAL: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+}
+
+
+def default_cvss31_vector_for_severity(severity: FindingSeverity | str) -> str:
+    """Return a deterministic, valid CVSS v3.1 base vector for a finding severity."""
+    resolved = severity if isinstance(severity, FindingSeverity) else FindingSeverity(severity.lower())
+    return _DEFAULT_PASSIVE_CVSS31_VECTORS[resolved]
+
+
+def _risk_priority_from_cvss_score(score: float) -> RiskPriority:
+    if score >= 9.0:
+        return RiskPriority.P1
+    if score >= 7.0:
+        return RiskPriority.P2
+    if score >= 4.0:
+        return RiskPriority.P3
+    return RiskPriority.P4
 
 
 class AdvisoryProvider(Protocol):
@@ -579,14 +607,16 @@ class SecurityIntelligenceService:
                     )
                 )
                 self.db.flush()
-            if record.cvss_vector:
-                self._create_score(
-                    finding_id=finding.id,
-                    vector=record.cvss_vector,
-                    confidence=record.confidence,
-                    confidence_basis=record.confidence_basis,
-                    actor=actor,
-                )
+            score_vector = record.cvss_vector or default_cvss31_vector_for_severity(record.severity)
+            self._create_score(
+                finding_id=finding.id,
+                vector=score_vector,
+                confidence=record.confidence,
+                confidence_basis=record.confidence_basis,
+                actor=actor,
+                calculator_version=AUTOMATED_CALCULATOR_VERSION,
+                finding=finding,
+            )
 
         self.db.flush()
         self._audit(
@@ -643,6 +673,8 @@ class SecurityIntelligenceService:
         confidence: FindingConfidence,
         confidence_basis: str,
         actor: User,
+        calculator_version: str = MANUAL_CALCULATOR_VERSION,
+        finding: Finding | None = None,
     ) -> FindingScoreAssessment:
         canonical, score, severity = calculate_cvss31_base_score(vector)
         item = FindingScoreAssessment(
@@ -655,9 +687,12 @@ class SecurityIntelligenceService:
             confidence=confidence,
             confidence_basis=confidence_basis,
             calculated_by=actor.id,
-            calculator_version="cvss31-v1",
+            calculator_version=calculator_version,
         )
         self.db.add(item)
+        if finding is not None:
+            finding.risk_score = Decimal(str(score))
+            finding.risk_priority = _risk_priority_from_cvss_score(score)
         self.db.flush()
         return item
 
@@ -704,6 +739,8 @@ class SecurityIntelligenceService:
             confidence=payload.confidence,
             confidence_basis=payload.confidence_basis,
             actor=actor,
+            calculator_version=MANUAL_CALCULATOR_VERSION,
+            finding=finding,
         )
         self._audit(
             event_type="finding.score_assessed",
