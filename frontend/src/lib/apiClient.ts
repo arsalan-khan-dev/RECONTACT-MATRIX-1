@@ -470,13 +470,15 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
-  pauseAssessmentRun: (runId: string) =>
+  pauseAssessmentRun: (runId: string, payload: { expected_revision: number; expected_updated_at?: string }) =>
     request<AssessmentRunRead>(`/runs/${runId}/pause`, {
       method: "POST",
+      body: JSON.stringify(payload),
     }),
-  resumeAssessmentRun: (runId: string) =>
+  resumeAssessmentRun: (runId: string, payload: { expected_revision: number; expected_updated_at?: string }) =>
     request<AssessmentRunRead>(`/runs/${runId}/resume`, {
       method: "POST",
+      body: JSON.stringify(payload),
     }),
   approveAssessmentRun: (runId: string, payload: RunApprovalPayload) =>
     request<AssessmentRunRead>(`/runs/${runId}/approve`, {

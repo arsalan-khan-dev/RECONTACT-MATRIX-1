@@ -82,7 +82,7 @@ export interface RunApprovalRead {
   scope_policy_id: string;
   scope_policy_version: number;
   authorization_id: string | null;
-  execution_mode: "synthetic" | "controlled_local" | "authorized_architecture" | "authorized_config";
+  execution_mode: "synthetic" | "controlled_local" | "authorized_architecture" | "authorized_config" | "authorized_live";
   adapter_id: string;
   profile_id: string;
   profile_version: string;

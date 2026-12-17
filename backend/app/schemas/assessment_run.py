@@ -107,6 +107,12 @@ class AssessmentRunCancellationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str = Field(min_length=10, max_length=1000)
+    expected_revision: int | None = Field(
+        default=None,
+        ge=1,
+        validation_alias=AliasChoices("expected_revision", "revision"),
+    )
+    expected_updated_at: datetime | None = None
 
     @field_validator("reason")
     @classmethod
@@ -115,6 +121,17 @@ class AssessmentRunCancellationRequest(BaseModel):
         if len(cleaned) < 10:
             raise ValueError("reason must contain at least 10 characters.")
         return cleaned
+
+
+class AssessmentRunPauseResumeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int | None = Field(
+        default=None,
+        ge=1,
+        validation_alias=AliasChoices("expected_revision", "revision"),
+    )
+    expected_updated_at: datetime | None = None
 
 
 class AssessmentRunStaleRecoveryRequest(BaseModel):

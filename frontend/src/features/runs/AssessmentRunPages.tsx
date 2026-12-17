@@ -502,14 +502,20 @@ export function AssessmentRunDetailPage() {
     },
   });
   const pauseMutation = useMutation({
-    mutationFn: () => apiClient.pauseAssessmentRun(runId),
+    mutationFn: () => apiClient.pauseAssessmentRun(runId, {
+      expected_revision: runQuery.data?.revision ?? 1,
+      expected_updated_at: runQuery.data?.updated_at,
+    }),
     onSuccess: async () => {
       setActionMessage("Run paused.");
       await refreshRun();
     },
   });
   const resumeMutation = useMutation({
-    mutationFn: () => apiClient.resumeAssessmentRun(runId),
+    mutationFn: () => apiClient.resumeAssessmentRun(runId, {
+      expected_revision: runQuery.data?.revision ?? 1,
+      expected_updated_at: runQuery.data?.updated_at,
+    }),
     onSuccess: async () => {
       setActionMessage("Run resumed.");
       await refreshRun();

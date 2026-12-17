@@ -33,5 +33,6 @@ tmp/
 # OS & Editors
 .DS_Store
 Thumbs.db
+~$*.docx
 .vscode/
 .idea/

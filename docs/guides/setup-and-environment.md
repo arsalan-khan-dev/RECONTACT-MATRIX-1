@@ -135,26 +135,22 @@ project again. Do not point recovery commands at the authoritative Compose proje
 | `worker` | `recontact_internal` | None | Opt-in allowlisted Celery worker |
 | `frontend` | `recontact_edge` | `127.0.0.1:5173` | Vite React UI |
 
-## Running Tests
+## Verification Commands
 
-### Backend Tests (Inside Running Compose Backend)
-```bash
-docker compose --env-file .env -f deploy/docker-compose.yml exec \
-  -e TEST_DATABASE_URL="$DATABASE_URL" backend pytest
-```
-
-Gemini-specific tests use mocked responses and make no provider requests:
+### Backend
 ```powershell
 Set-Location backend
-..\.venv\Scripts\python.exe -m pytest tests\test_gemini_service.py tests\test_config.py
+python -m compileall -q app alembic
+python -m ruff check app
 ```
 
-### Frontend Tests & Typecheck
-```bash
-cd frontend
-npm install
+Automated test sources were removed by the dedicated repository cleanup and are not
+restored by this verification procedure.
+
+### Frontend
+```powershell
+Set-Location frontend
 npm run lint
-npm test
 npm run build
 ```
 

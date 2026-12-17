@@ -208,7 +208,7 @@ PostgreSQL + SQLAlchemy 2.0 + Alembic (UUID primary keys, UTC `TIMESTAMPTZ` time
 
 ## 21. Recommended Folder Structure
 
-`docs/`, `deploy/`, `backend/` (`app/core`, `db`, `models`, `schemas`, `repositories`, `services`, `api/v1`, `workers`, `engines/`, `tests/`), `frontend/` (`src/app`, `components`, `features`, `lib`, `types`).
+`docs/`, `deploy/`, `backend/` (`app/core`, `db`, `models`, `schemas`, `repositories`, `services`, `api/v1`, `workers`, `engines/`), `frontend/` (`src/app`, `components`, `features`, `lib`, `types`).
 
 ---
 
@@ -235,7 +235,7 @@ PostgreSQL + SQLAlchemy 2.0 + Alembic (UUID primary keys, UTC `TIMESTAMPTZ` time
 
 ## 24. Testing Strategy
 
-- `pytest` unit, migration, API/RBAC, worker, sanitizer, and scope-block tests; `Vitest` + React Testing Library frontend tests; Week 15 isolated `lab_net` evaluation against OWASP Juice Shop.
+- Automated test sources are not retained in the repository. Verification is performed with controlled runtime workflows, migration checks, lint/type/build checks, and isolated operator-reviewed acceptance procedures.
 
 ---
 

@@ -135,11 +135,8 @@ result = adapter.execute(
 )
 ```
 
-### Verification Tests
+### Verification
 
-Run the offline test suite (uses `httpx.MockTransport` and injectable `resolver`/`sleep` with zero external network calls):
-
-```bash
-ruff check tests/test_universal_live_engine.py
-pytest tests/test_universal_live_engine.py -q
-```
+Automated test sources were removed from this repository. Runtime verification should use the
+controlled application workflows, migration checks, type checking, linting, and production
+build commands documented in the project guides.

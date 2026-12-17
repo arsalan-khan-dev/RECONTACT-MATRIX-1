@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.core.logging import get_logger
 from app.db.session import get_session_factory
-from app.models.assessment_run import AssessmentRun
+from app.models.assessment_run import AssessmentRun, AssessmentRunStatus
 from app.models.run_dispatch import RunDispatchOutbox, RunDispatchStatus
 from app.services.assessment_adapters import (
     LOCAL_TASK_NAME,
@@ -95,6 +95,16 @@ class OutboxDispatcher:
         failed = 0
         retried = 0
         for row in rows:
+            run = self.db.get(AssessmentRun, row.run_id)
+            if row.task_name != HEALTH_TASK_NAME and (
+                run is None or run.status != AssessmentRunStatus.QUEUED
+            ):
+                row.status = RunDispatchStatus.BLOCKED
+                row.last_error_code = "run_not_queued"
+                row.updated_at = now
+                failed += 1
+                continue
+
             governance = RunDispatchService(
                 self.db,
                 workspace_id=row.workspace_id,

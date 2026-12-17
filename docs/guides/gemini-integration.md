@@ -64,15 +64,9 @@ Where the deterministic provider is enabled, Gemini endpoint failures may return
 deterministic fallback result labeled with the local provider; no external or execution action is
 performed as part of fallback.
 
-## Tests and verification
+## Verification
 
-Run backend tests from `backend`:
-
-```powershell
-..\.venv\Scripts\python.exe -m pytest tests\test_gemini_service.py tests\test_config.py
-```
-
-`test_gemini_service.py` uses mocked SDK responses and verifies response validation, numbered-key
-loading, rotation, cooldown recovery, exhausted/shared quota, invalid keys, timeout and temporary
-provider behavior, missing configuration, and secret non-disclosure. These tests make no real
-Gemini API requests and do not verify live credentials or connectivity.
+Automated test sources were removed from the repository. Verify Gemini configuration through
+application startup, configuration/lint checks, and controlled runtime behavior. Provider calls
+must remain controlled and must not be used to verify live credentials or external connectivity
+unless that action is separately authorized.

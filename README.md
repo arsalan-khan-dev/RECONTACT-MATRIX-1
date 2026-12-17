@@ -93,10 +93,10 @@ runtime vulnerability.
 
 ## Project Structure
 
-- `backend/` — FastAPI application, PostgreSQL-backed SQLAlchemy models and Alembic migrations, authenticated APIs for governance and provenance-aware finding records, strict audit logging, and `pytest` tests.
-- `frontend/` — React + TypeScript + Vite + Tailwind CSS workbench, React Router, TanStack Query, React Hook Form + Zod, Recharts risk summaries, and Vitest tests.
+- `backend/` — FastAPI application, PostgreSQL-backed SQLAlchemy models and Alembic migrations, authenticated APIs for governance and provenance-aware finding records, and strict audit logging.
+- `frontend/` — React + TypeScript + Vite + Tailwind CSS workbench, React Router, TanStack Query, React Hook Form + Zod, and Recharts risk summaries.
 - `deploy/` — Docker Compose development environment (`docker-compose.yml`).
-- `docs/` — Preserved project proposal, Phase 0–3 plans and reports, in-progress Phase 4 plan and API guide, proposal gap analysis, architecture specs, guides, and roadmap.
+- `docs/` — Architecture, API specifications, guides, project records, current verification reports, and dated archives of superseded execution artifacts.
 
 ## Completion and Handover
 
@@ -104,6 +104,7 @@ runtime vulnerability.
 - [User Run and Operation Manual](docs/USER_RUN_AND_OPERATION_MANUAL.md)
 - [Requirements Traceability](docs/REQUIREMENTS_TRACEABILITY.md)
 - [Environment Setup Report](docs/ENVIRONMENT_SETUP_REPORT.md)
-- [Final Acceptance Checklist](docs/FINAL_ACCEPTANCE_CHECKLIST.md)
+- [Authoritative Final Verifications](docs/FINAL_VERIFICATIONS.md)
+- [Repository Cleanup Report](docs/REPOSITORY_CLEANUP_REPORT.md)
 
 # RECONTACT-MATRIX-1

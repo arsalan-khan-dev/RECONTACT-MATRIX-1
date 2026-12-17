@@ -47,7 +47,7 @@ class FindingEvidence(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint(
             "execution_mode IN ('synthetic', 'controlled_local', 'authorized_architecture', "
-            "'authorized_config')",
+            "'authorized_config', 'authorized_live')",
             name="evidence_execution_mode_allowed",
         ),
     )

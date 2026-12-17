@@ -88,9 +88,9 @@ def _store_observations(
     if not observations:
         return 0, 0
 
-    actor = db.get(User, run.created_by)
+    actor = db.get(User, run.approved_by or run.created_by)
     if actor is None:
-        raise ValueError("Run creator is unavailable for result provenance.")
+        raise ValueError("Run approver/creator is unavailable for result provenance.")
 
     provenance_by_ref: dict[str, str] = {}
     records: list[FindingImportRecord] = []

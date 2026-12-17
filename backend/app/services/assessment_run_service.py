@@ -43,6 +43,7 @@ from app.repositories.scope_policy_repository import ScopePolicyRepository
 from app.repositories.target_repository import TargetRepository
 from app.schemas.assessment_run import (
     AssessmentRunCancellationRequest,
+    AssessmentRunPauseResumeRequest,
     AssessmentRunCreate,
     AssessmentRunDetailRead,
     AssessmentRunRead,
@@ -1175,6 +1176,18 @@ class AssessmentRunService:
         run = self.runs.get_by_id_for_update(run_id, workspace_id=self.workspace_id)
         if run is None:
             raise NotFoundError("Assessment run not found.")
+        self._check_stale(
+            run=run,
+            expected_revision=payload.expected_revision,
+            expected_updated_at=payload.expected_updated_at,
+            actor=actor,
+        )
+        self._check_stale(
+            run=run,
+            expected_revision=payload.expected_revision,
+            expected_updated_at=payload.expected_updated_at,
+            actor=actor,
+        )
         if run.status in (
             AssessmentRunStatus.COMPLETED,
             AssessmentRunStatus.FAILED,
@@ -1324,10 +1337,21 @@ class AssessmentRunService:
         self.db.refresh(run)
         return run
 
-    def pause_run(self, run_id, actor: User) -> AssessmentRun:
+    def pause_run(
+        self,
+        run_id,
+        payload: AssessmentRunPauseResumeRequest,
+        actor: User,
+    ) -> AssessmentRun:
         run = self.runs.get_by_id_for_update(run_id, workspace_id=self.workspace_id)
         if run is None:
             raise NotFoundError("Assessment run not found.")
+        self._check_stale(
+            run=run,
+            expected_revision=payload.expected_revision,
+            expected_updated_at=payload.expected_updated_at,
+            actor=actor,
+        )
         if run.status not in (AssessmentRunStatus.RUNNING, AssessmentRunStatus.DISPATCHING):
             raise ConflictError(
                 f"Cannot pause a run in {run.status.value} state.",
@@ -1362,10 +1386,21 @@ class AssessmentRunService:
         self.db.refresh(run)
         return run
 
-    def resume_run(self, run_id, actor: User) -> AssessmentRun:
+    def resume_run(
+        self,
+        run_id,
+        payload: AssessmentRunPauseResumeRequest,
+        actor: User,
+    ) -> AssessmentRun:
         run = self.runs.get_by_id_for_update(run_id, workspace_id=self.workspace_id)
         if run is None:
             raise NotFoundError("Assessment run not found.")
+        self._check_stale(
+            run=run,
+            expected_revision=payload.expected_revision,
+            expected_updated_at=payload.expected_updated_at,
+            actor=actor,
+        )
         if run.status != AssessmentRunStatus.PAUSED:
             raise ConflictError(
                 f"Cannot resume a run in {run.status.value} state.",

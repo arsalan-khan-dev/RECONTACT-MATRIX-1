@@ -3,10 +3,12 @@
 from datetime import UTC, datetime
 from uuid import UUID
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from app.models.assessment import Assessment, AssessmentStatus, AssessmentType
+from app.models.assessment_run import AssessmentRun, AssessmentRunStatus
 from app.models.audit_log import AuditOutcome
 from app.models.scope_policy import (
     ScopeAuthorizationStatus,
@@ -424,11 +426,32 @@ class AssessmentService:
         self.db.refresh(assessment)
         return assessment
 
+    def _reject_active_runs(self, assessment_id: UUID) -> None:
+        terminal_statuses = {
+            AssessmentRunStatus.COMPLETED,
+            AssessmentRunStatus.FAILED,
+            AssessmentRunStatus.CANCELLED,
+            AssessmentRunStatus.EXPIRED,
+            AssessmentRunStatus.REJECTED,
+        }
+        active_count = self.db.scalar(
+            select(func.count(AssessmentRun.id)).where(
+                AssessmentRun.assessment_id == assessment_id,
+                AssessmentRun.status.not_in(terminal_statuses),
+            )
+        ) or 0
+        if active_count:
+            raise ConflictError(
+                "Assessment cannot be completed or cancelled while active assessment runs exist.",
+                code="assessment_active_runs_exist",
+            )
+
     def complete_assessment(self, assessment_id: UUID, actor: User) -> Assessment:
         """Transition in_progress -> completed (terminal read-only record)."""
         assessment = self.get_assessment(assessment_id)
         if assessment.status != AssessmentStatus.IN_PROGRESS:
             raise ConflictError("Only in-progress assessments can be completed.")
+        self._reject_active_runs(assessment_id)
 
         assessment.status = AssessmentStatus.COMPLETED
         assessment.completed_at = datetime.now(UTC)
@@ -456,6 +479,7 @@ class AssessmentService:
             raise ConflictError(
                 f"Cannot cancel an assessment that is already {assessment.status.value}."
             )
+        self._reject_active_runs(assessment_id)
 
         previous_status = assessment.status.value
         assessment.status = AssessmentStatus.CANCELLED

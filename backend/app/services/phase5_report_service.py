@@ -167,9 +167,10 @@ class ReportService:
                     "are not confirmed vulnerabilities or evidence from the target record. "
                     "OpenAPI authentication and access-control indicators are documentation "
                     "metadata only; no credentials or protected operations are replayed.",
-                    "Authorized-architecture runs are governance-only unless a future "
-                    "explicitly approved adapter is registered; this release performs no "
-                    "external target execution.",
+                    "Authorized-architecture runs are governance-only. Authorized-config and "
+                    "authorized-live runs require separate scope, authorization, approval, "
+                    "adapter enablement, worker and egress controls; report generation "
+                    "does not itself initiate external target execution.",
                     "AI or advisory content is advisory and cannot confirm a finding "
                     "or authorize an action.",
                     "The assessment lifecycle and scope policy are report metadata, "

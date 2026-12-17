@@ -105,7 +105,7 @@ export function SettingsPage() {
             <CardContent className="space-y-2 text-xs">
               <p><span className="text-text-muted">Dev registration:</span> {config.data.dev_registration_enabled ? "Enabled" : "Disabled"}</p>
               <p><span className="text-text-muted">Initial admin required:</span> {config.data.initial_admin_required ? "Yes" : "No"}</p>
-              <p><span className="text-text-muted">Execution mode:</span> <Badge tone="warning">Controlled local fixture only</Badge></p>
+              <p><span className="text-text-muted">Execution boundary:</span> <Badge tone="warning">Catalog-gated execution</Badge></p>
               <p className="text-text-secondary">Browser crawling is restricted to the built-in local fixture. No live scanner, credential replay, exploit, or external target traffic is enabled.</p>
             </CardContent>
           </Card>

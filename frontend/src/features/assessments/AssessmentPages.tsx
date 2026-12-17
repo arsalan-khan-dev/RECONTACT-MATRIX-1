@@ -453,6 +453,7 @@ export function AssessmentDetailPage() {
     onSuccess: async () => {
       setReviewDecision(null);
       await refresh();
+      await detailQuery.refetch();
     },
     onError: setActionError,
   });
@@ -485,7 +486,10 @@ export function AssessmentDetailPage() {
   const assessment = detailQuery.data;
   const actionErrorView = actionError ? (
     isForbidden(actionError) ? (
-      <PermissionDenied message="Your role is not permitted to perform this assessment action." />
+      <ErrorState
+        title="Approval Blocked"
+        message={errorText(actionError, "This user is not eligible to approve or reject the assessment.")}
+      />
     ) : (
       <ErrorState title="Lifecycle Action Failed" message={errorText(actionError, "Request failed.")} />
     )

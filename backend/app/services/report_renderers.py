@@ -1,6 +1,5 @@
 """Sanitized PDF, HTML, JSON, and Markdown report renderers."""
 
-import html
 import json
 from typing import Protocol
 
@@ -199,10 +198,10 @@ class PdfReportRenderer:
 
         def line(text: str, size: int = 10) -> None:
             nonlocal y
-            escaped = html.escape(sanitize_string(str(text), max_length=3000))
+            rendered_text = sanitize_string(str(text), max_length=3000)
             canvas.setFont("Helvetica", size)
-            for start in range(0, len(escaped), 100):
-                canvas.drawString(40, y, escaped[start:start + 100])
+            for start in range(0, len(rendered_text), 100):
+                canvas.drawString(40, y, rendered_text[start:start + 100])
                 y -= size + 6
                 if y < 40:
                     canvas.showPage()

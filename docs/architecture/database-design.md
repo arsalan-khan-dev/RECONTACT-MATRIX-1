@@ -4,7 +4,7 @@
 
 - **Database:** PostgreSQL 16
 - **ORM & Migrations:** SQLAlchemy 2.0 + Alembic
-- **Driver:** `psycopg` v3 (`psycopg[binary]`), chosen because it provides native PostgreSQL support across FastAPI, Alembic, pytest, and future Celery workers without dual-driver divergence.
+- **Driver:** `psycopg` v3 (`psycopg[binary]`), chosen because it provides native PostgreSQL support across FastAPI, Alembic, and future Celery workers without dual-driver divergence.
 
 ## Global Schema Conventions (`backend/app/db/base.py`)
 

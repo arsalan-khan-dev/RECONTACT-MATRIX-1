@@ -21,6 +21,7 @@ from app.models.assessment_run import AssessmentRunStatus
 from app.models.user import User, UserRole
 from app.schemas.assessment_run import (
     AssessmentRunCancellationRequest,
+    AssessmentRunPauseResumeRequest,
     AssessmentRunCreate,
     AssessmentRunDetailRead,
     AssessmentRunRead,
@@ -193,22 +194,24 @@ def recover_stale_assessment_run(
 @router.post("/runs/{run_id}/pause", response_model=AssessmentRunRead)
 def pause_assessment_run(
     run_id: UUID,
+    payload: AssessmentRunPauseResumeRequest,
     operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
 ) -> AssessmentRunRead:
     return AssessmentRunRead.model_validate(
-        service._read(service.pause_run(run_id, actor=operator))
+        service._read(service.pause_run(run_id, payload=payload, actor=operator))
     )
 
 
 @router.post("/runs/{run_id}/resume", response_model=AssessmentRunRead)
 def resume_assessment_run(
     run_id: UUID,
+    payload: AssessmentRunPauseResumeRequest,
     operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
 ) -> AssessmentRunRead:
     return AssessmentRunRead.model_validate(
-        service._read(service.resume_run(run_id, actor=operator))
+        service._read(service.resume_run(run_id, payload=payload, actor=operator))
     )
 
 

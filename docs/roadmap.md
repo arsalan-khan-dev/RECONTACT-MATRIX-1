@@ -1,6 +1,6 @@
 # ReconTact Matrix — Development Roadmap
 
-Aligned to the product intent in [ReconTact Matrix Project Proposal.docx](../ReconTact%20Matrix%20Project%20Proposal.docx), while distinguishing completed implementation from planned capabilities. See the [proposal-to-implementation gap analysis](architecture/PROPOSAL_IMPLEMENTATION_GAP_ANALYSIS.md) and [Phase 4 plan](architecture/PHASE_4_SECURITY_INTELLIGENCE_PLAN.md).
+Aligned to the product intent in [ReconTact Matrix Project Proposal.docx](ReconTact%20Matrix%20Project%20Proposal.docx), while distinguishing completed implementation from planned capabilities. See the [proposal-to-implementation gap analysis](architecture/PROPOSAL_IMPLEMENTATION_GAP_ANALYSIS.md) and [Phase 4 plan](architecture/PHASE_4_SECURITY_INTELLIGENCE_PLAN.md).
 
 | Phase | Scope | Status |
 | :--- | :--- | :---: |

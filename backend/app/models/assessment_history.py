@@ -84,7 +84,7 @@ class AssessmentFindingSnapshot(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint(
             "execution_mode IN ('synthetic', 'controlled_local', 'authorized_architecture', "
-            "'authorized_config')",
+            "'authorized_config', 'authorized_live')",
             name="finding_snapshot_execution_mode_allowed",
         ),
         CheckConstraint("length(fingerprint) = 64", name="finding_snapshot_fingerprint_length"),
