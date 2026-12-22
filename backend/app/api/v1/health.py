@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
 from app.core.config import Settings, get_settings
 from app.db.session import (
@@ -23,9 +23,11 @@ router = APIRouter(tags=["health"])
 @router.get("/health", response_model=HealthResponse)
 def get_health(
     response: Response,
+    request: Request,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> HealthResponse:
     """Backward-compatible readiness summary for existing probes and dashboards."""
+    settings = getattr(request.app.state, "settings", settings)
     db_ok = check_database_health()
     redis_ok = check_redis_health(settings)
     storage_ok = check_report_storage_health(settings)
@@ -54,8 +56,12 @@ def get_health(
 
 @router.get("/health/live", response_model=LivenessResponse)
 @router.get("/live", response_model=LivenessResponse, include_in_schema=False)
-def get_liveness(settings: Annotated[Settings, Depends(get_settings)]) -> LivenessResponse:
+def get_liveness(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> LivenessResponse:
     """Liveness is process-only and must remain available during dependency outages."""
+    settings = getattr(request.app.state, "settings", settings)
     return LivenessResponse(
         status="live",
         service=settings.APP_NAME,
@@ -68,9 +74,11 @@ def get_liveness(settings: Annotated[Settings, Depends(get_settings)]) -> Livene
 @router.get("/ready", response_model=ReadinessResponse, include_in_schema=False)
 def get_readiness(
     response: Response,
+    request: Request,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> ReadinessResponse:
     """Readiness reports database, required Redis, and report-storage availability."""
+    settings = getattr(request.app.state, "settings", settings)
     db_ok = check_database_health()
     redis_ok = check_redis_health(settings)
     storage_ok = check_report_storage_health(settings)

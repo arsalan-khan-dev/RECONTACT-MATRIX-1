@@ -19,6 +19,7 @@ class AuditLogRepository:
     def create(
         self,
         *,
+        workspace_id: UUID | None = None,
         actor_id: UUID | None,
         actor_email: str | None,
         event_type: str,
@@ -31,6 +32,7 @@ class AuditLogRepository:
     ) -> AuditLog:
         """Insert a single immutable audit event without committing."""
         entry = AuditLog(
+            workspace_id=workspace_id,
             actor_id=actor_id,
             actor_email=actor_email,
             event_type=event_type,
@@ -49,6 +51,7 @@ class AuditLogRepository:
     def find_matching_in_correlation(
         self,
         *,
+        workspace_id: UUID | None,
         correlation_id: str,
         event_type: str,
         resource_type: str,
@@ -58,6 +61,7 @@ class AuditLogRepository:
     ) -> AuditLog | None:
         """Check if an identical event was already recorded for this correlation ID."""
         stmt = select(AuditLog).where(
+            AuditLog.workspace_id == workspace_id,
             AuditLog.correlation_id == correlation_id,
             AuditLog.event_type == event_type,
             AuditLog.resource_type == resource_type,
@@ -70,6 +74,7 @@ class AuditLogRepository:
     def list_events(
         self,
         *,
+        workspace_id: UUID | None = None,
         event_type: str | None = None,
         resource_type: str | None = None,
         outcome: AuditOutcome | None = None,
@@ -80,7 +85,9 @@ class AuditLogRepository:
         offset: int = 0,
     ) -> tuple[list[AuditLog], int]:
         """Return filtered, paginated audit events ordered newest-first."""
-        filters = []
+        if workspace_id is None:
+            return [], 0
+        filters = [AuditLog.workspace_id == workspace_id]
         if event_type:
             filters.append(AuditLog.event_type == event_type)
         if resource_type:

@@ -93,6 +93,7 @@ class SnapshotService:
         origin_counts = {"synthetic_fixture": 0, "authorized_import": 0, "unknown": 0, "legacy": 0}
 
         snapshot = AssessmentSnapshot(
+            workspace_id=assessment.workspace_id,
             assessment_id=assessment.id,
             snapshot_version=1,
             captured_at=now,
@@ -167,6 +168,69 @@ class SnapshotService:
                 execution_mode_counts.get(run.execution_mode, 0) + 1
             )
             result = run.result_summary or {}
+            checks = result.get("checks", {})
+            api_metadata = {}
+            if isinstance(checks, dict) and isinstance(checks.get("endpoint_inventory"), list):
+                endpoints = checks["endpoint_inventory"]
+                summarized_endpoints = []
+                for endpoint in endpoints[:5]:
+                    if not isinstance(endpoint, dict):
+                        continue
+                    parameters = endpoint.get("parameters", [])
+                    request_schemas = endpoint.get("request_schemas", [])
+                    response_schemas = endpoint.get("response_schemas", [])
+                    authentication = endpoint.get("authentication", {})
+                    access_control = endpoint.get("access_control", {})
+                    summarized_endpoints.append(
+                        {
+                            "method": endpoint.get("method"),
+                            "path": sanitize_string(
+                                str(endpoint.get("path", "")),
+                                max_length=160,
+                            ),
+                            "operation_id": endpoint.get("operation_id"),
+                            "parameters": [
+                                {
+                                    "name": item.get("name"),
+                                    "location": item.get("location"),
+                                    "required": item.get("required"),
+                                    "schema_type": item.get("schema_type"),
+                                }
+                                for item in parameters[:3]
+                                if isinstance(item, dict)
+                            ]
+                            if isinstance(parameters, list)
+                            else [],
+                            "request_schema_types": [
+                                item.get("schema", {}).get("type")
+                                for item in request_schemas[:2]
+                                if isinstance(item, dict) and isinstance(item.get("schema"), dict)
+                            ]
+                            if isinstance(request_schemas, list)
+                            else [],
+                            "response_schema_types": [
+                                item.get("schema", {}).get("type")
+                                for item in response_schemas[:2]
+                                if isinstance(item, dict) and isinstance(item.get("schema"), dict)
+                            ]
+                            if isinstance(response_schemas, list)
+                            else [],
+                            "auth_required": authentication.get("required", False)
+                            if isinstance(authentication, dict)
+                            else False,
+                            "documented_auth_responses": access_control.get(
+                                "documented_responses", []
+                            )
+                            if isinstance(access_control, dict)
+                            else [],
+                        }
+                    )
+                api_metadata = {
+                    "endpoint_count": len(endpoints),
+                    "endpoints": summarized_endpoints,
+                    "authentication_metadata": checks.get("authentication_metadata", {}),
+                    "access_control_metadata": checks.get("access_control_metadata", {}),
+                }
             execution_runs.append(
                 {
                     "run_id": str(run.id),
@@ -179,6 +243,7 @@ class SnapshotService:
                     "provenance": result.get("provenance", "not_executed"),
                     "request_count": result.get("request_count", 0),
                     "finding_count": result.get("findings_created", 0),
+                    "api_metadata": api_metadata,
                 }
             )
 
@@ -228,11 +293,16 @@ class SnapshotService:
             )
             score = self._latest_score(finding.id)
             finding_snapshot = AssessmentFindingSnapshot(
+                workspace_id=finding.workspace_id,
                 finding_id=finding.id,
                 fingerprint=fingerprint,
                 title=sanitize_string(finding.title, max_length=200),
                 category=sanitize_string(finding.category, max_length=100),
                 affected_component=sanitize_string(finding.affected_component, max_length=255),
+                check_id=finding.check_id,
+                check_version=finding.check_version,
+                affected_url=finding.affected_url,
+                observed_at=finding.observed_at,
                 severity=finding.severity.value,
                 status=finding.status.value,
                 risk_priority=finding.risk_priority.value,
@@ -264,6 +334,12 @@ class SnapshotService:
                     "risk_score": finding_snapshot.risk_score,
                     "origin": finding_snapshot.origin,
                     "execution_mode": finding_snapshot.execution_mode,
+                    "check_id": finding_snapshot.check_id,
+                    "check_version": finding_snapshot.check_version,
+                    "affected_url": finding_snapshot.affected_url,
+                    "observed_at": finding_snapshot.observed_at.isoformat()
+                    if finding_snapshot.observed_at
+                    else None,
                     "cvss_vector": finding_snapshot.cvss_vector,
                     "cvss_score": finding_snapshot.cvss_score,
                     "cvss_severity": finding_snapshot.cvss_severity,

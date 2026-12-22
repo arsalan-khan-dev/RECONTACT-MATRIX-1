@@ -96,7 +96,7 @@ export const NAVIGATION_ITEMS: NavItem[] = [
     icon: Webhook,
     phase: "Synthetic MVP",
     implemented: true,
-    summary: "Bounded local OpenAPI fixture imports and synthetic API operation review.",
+    summary: "Bounded local OpenAPI, GraphQL, and WebSocket fixture inventory and static review.",
   },
   {
     path: "/findings",

@@ -1,0 +1,6 @@
+flowchart TD
+  ANALYST[Analyst creates and submits] --> ADMIN[Independent Admin reviews]
+  ADMIN -->|Approve| APPROVED[Approved]
+  ADMIN -->|Reject| REJECTED[Rejected]
+  APPROVED --> REVALIDATE[Revalidate scope and plan]
+  REVALIDATE --> DISPATCH[Controlled dispatch]

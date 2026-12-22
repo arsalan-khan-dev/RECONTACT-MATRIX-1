@@ -94,6 +94,7 @@ export interface ApiOperationParameterRead {
   location: "path" | "query" | "header" | "cookie";
   required: boolean;
   schema_type: string | null;
+  schema: Record<string, unknown> | null;
 }
 
 export interface ApiOperationRead {
@@ -106,6 +107,13 @@ export interface ApiOperationRead {
   summary: string | null;
   deprecated: boolean;
   parameters: ApiOperationParameterRead[];
+  request_schemas: Array<Record<string, unknown>>;
+  response_schemas: Array<Record<string, unknown>>;
+  security_declared: boolean;
+  auth_required: boolean;
+  security_requirements: string[][];
+  security_schemes: Array<{ name: string; type: string }>;
+  documented_auth_responses: string[];
   fingerprint: string;
   created_by: string;
   created_at: string;
@@ -117,4 +125,94 @@ export interface PaginatedApiOperationsRead {
   total: number;
   limit: number;
   offset: number;
+}
+
+export interface ProtocolFixtureImportPayload {
+  source_name: string;
+  document_format: InventoryDocumentFormat;
+  document: string;
+}
+
+export interface GraphqlTypeRead {
+  name: string;
+  kind: string;
+  fields: Array<{
+    name: string;
+    type: string;
+    arguments: Array<{ name: string; type: string }>;
+  }>;
+}
+
+export interface ProtocolValidationFindingRead {
+  rule_id: string;
+  severity: "info" | "warning";
+  title: string;
+  description: string;
+  evidence: Record<string, string>;
+}
+
+export interface ProtocolInventoryImportRead {
+  id: string;
+  asset_id: string;
+  source_name: string;
+  document_format: InventoryDocumentFormat;
+  origin: InventoryOrigin;
+  document_sha256: string;
+  graphql_type_count: number;
+  graphql_field_count: number;
+  websocket_endpoint_count: number;
+  graphql_types: GraphqlTypeRead[];
+  websocket_endpoints: Array<{
+    path: string;
+    transport: "ws" | "wss";
+    authentication: "required" | "not_declared";
+    origin_policy: "allowlist" | "same_origin" | "wildcard" | "not_declared";
+    subprotocols: string[];
+  }>;
+  validation_findings: ProtocolValidationFindingRead[];
+  submitted_by: string;
+  created_at: string;
+}
+
+export interface PaginatedProtocolInventoryRead {
+  items: ProtocolInventoryImportRead[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface RestAssessmentFixturePayload {
+  response_headers?: string[] | null;
+  cors?: {
+    allow_origins: Array<"*" | "same_origin" | "fixture_origin">;
+    allow_credentials?: boolean | null;
+  } | null;
+  tls?: {
+    https_enforced?: boolean | null;
+    minimum_version?: "TLS1.0" | "TLS1.1" | "TLS1.2" | "TLS1.3" | "unknown" | null;
+  } | null;
+  rate_limiting?: { configured: boolean } | null;
+  error_responses?: Array<{ status_code: number; body: string }>;
+}
+
+export interface RestAssessmentFindingRead {
+  finding_id: string;
+  rule_id: string;
+  title: string;
+  severity: "info" | "low" | "medium";
+  cvss_vector: string;
+  cvss_score: number;
+  cvss_severity: "none" | "low" | "medium";
+  component: string;
+  verification_status: "unverified";
+  basis: "inferred" | "fixture_observation";
+  evidence: Record<string, string | number | boolean | string[]>;
+}
+
+export interface RestAssessmentRead {
+  assessment_mode: "static_fixture_only";
+  live_requests_made: false;
+  operation_count: number;
+  findings: RestAssessmentFindingRead[];
+  persisted_finding_ids: string[];
 }

@@ -1,0 +1,34 @@
+# Opt-in restricted outbound egress override for rtm-secondpc worker.
+# Fail-closed: applies IPv4 + IPv6 default-deny firewall BEFORE Celery starts,
+# persists across restarts/recreates, and drops privileges back to appuser.
+# Never enabled by default.
+services:
+  worker:
+    user: "0:0"
+    entrypoint:
+      [
+        "/bin/sh",
+        "-c",
+        "/usr/local/bin/worker-egress-firewall.sh && exec su -s /bin/sh appuser -c 'exec /usr/local/bin/docker-entrypoint.sh \"$@\"' -- sh \"$@\"",
+        "sh",
+      ]
+    networks:
+      - recontact_internal
+      - recontact_egress_restricted
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - ../backend/app:/app/app
+      - ../backend/alembic:/app/alembic
+      - ./scripts/worker-egress-firewall.sh:/usr/local/bin/worker-egress-firewall.sh:ro
+    environment:
+      ALLOWED_EGRESS_HOST: "${ALLOWED_EGRESS_HOST:-auttokeys.com}"
+      ALLOWED_EGRESS_PORT: "443"
+      ALLOWED_EGRESS_IPS: "${ALLOWED_EGRESS_IPS:-}"
+
+networks:
+  recontact_egress_restricted:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.13.0/24

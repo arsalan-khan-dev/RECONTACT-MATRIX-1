@@ -4,7 +4,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import AppError, ConflictError, NotFoundError
+from app.core.exceptions import AppError, AuthorizationError, ConflictError, NotFoundError
 from app.models.audit_log import AuditOutcome
 from app.models.target import Target, TargetStatus, TargetType
 from app.models.user import User
@@ -24,8 +24,14 @@ from app.services.audit_service import AuditService
 class TargetService:
     """Manages authorized isolated lab target metadata and explicit lifecycle state."""
 
-    def __init__(self, db: Session, audit_service: AuditService | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        audit_service: AuditService | None = None,
+        workspace_id: UUID | None = None,
+    ) -> None:
         self.db = db
+        self.workspace_id = workspace_id
         self.targets = TargetRepository(db)
         self.policies = ScopePolicyRepository(db)
         self.audit = audit_service or AuditService(db)
@@ -41,6 +47,7 @@ class TargetService:
     ) -> PaginatedTargetsResponse:
         """Return paginated targets matching optional filters."""
         items, total = self.targets.list_targets(
+            workspace_id=self.workspace_id,
             status=status,
             target_type=target_type,
             search=search,
@@ -56,7 +63,7 @@ class TargetService:
 
     def get_target(self, target_id: UUID) -> Target:
         """Fetch a target or raise NotFoundError."""
-        target = self.targets.get_by_id(target_id)
+        target = self.targets.get_by_id(target_id, workspace_id=self.workspace_id)
         if target is None:
             raise NotFoundError("Target not found.")
         return target
@@ -64,7 +71,14 @@ class TargetService:
     def get_target_detail(self, target_id: UUID) -> TargetDetailRead:
         """Fetch target details along with its active scope policy summary, if any."""
         target = self.get_target(target_id)
-        active_policy = self.policies.get_active_for_target(target.id)
+        active_policy = (
+            self.policies.get_active_for_target(
+                target.id,
+                workspace_id=self.workspace_id,
+            )
+            if self.workspace_id is not None
+            else None
+        )
         detail = TargetDetailRead.model_validate(target)
         detail.active_scope_policy = (
             ScopePolicySummary.model_validate(active_policy) if active_policy else None
@@ -73,10 +87,16 @@ class TargetService:
 
     def create_target(self, payload: TargetCreate, actor: User) -> Target:
         """Register a new draft target (never implies network permission)."""
-        if self.targets.get_by_name_ci(payload.name) is not None:
+        if self.workspace_id is None:
+            raise AuthorizationError("An active workspace is required.")
+        if self.targets.get_by_name_ci(
+            payload.name,
+            workspace_id=self.workspace_id,
+        ) is not None:
             raise ConflictError("A target with this name already exists.")
 
         target = self.targets.create(
+            workspace_id=self.workspace_id,
             name=payload.name,
             description=payload.description,
             target_type=payload.target_type,
@@ -114,7 +134,10 @@ class TargetService:
             raise ConflictError("Deactivate target before revoking authorization confirmation.")
 
         if payload.name is not None and payload.name.lower() != target.name.lower():
-            existing = self.targets.get_by_name_ci(payload.name)
+            existing = self.targets.get_by_name_ci(
+                payload.name,
+                workspace_id=self.workspace_id,
+            )
             if existing is not None and existing.id != target.id:
                 raise ConflictError("A target with this name already exists.")
 

@@ -136,6 +136,7 @@ class SnapshotFindingRead(BaseModel):
     cvss_version: str | None
     confidence: str | None
     confidence_basis: str | None
+    remediation_guidance: str
     captured_at: datetime
 
 

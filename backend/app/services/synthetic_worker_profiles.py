@@ -42,6 +42,7 @@ def resolve_synthetic_profile(profile_id: str, profile_version: str) -> Syntheti
 def synthetic_run_payload(
     *,
     run_id: UUID,
+    workspace_id: UUID,
     plan_hash: str,
     profile_id: str,
     profile_version: str,
@@ -51,6 +52,7 @@ def synthetic_run_payload(
     resolve_synthetic_profile(profile_id, profile_version)
     payload: dict[str, str | int] = {
         "run_id": str(run_id),
+        "workspace_id": str(workspace_id),
         "plan_hash": plan_hash,
         "profile_id": profile_id,
         "profile_version": profile_version,
@@ -65,6 +67,7 @@ def validate_synthetic_run_payload(payload: dict) -> dict[str, str | int]:
     """Validate the exact bounded kwargs accepted by ``synthetic.run``."""
     expected_fields = {
         "run_id",
+        "workspace_id",
         "plan_hash",
         "profile_id",
         "profile_version",
@@ -77,6 +80,7 @@ def validate_synthetic_run_payload(payload: dict) -> dict[str, str | int]:
         raise ValueError("Synthetic run payload field count exceeds the bound.")
 
     run_id = payload["run_id"]
+    workspace_id = payload["workspace_id"]
     plan_hash = payload["plan_hash"]
     profile_id = payload["profile_id"]
     profile_version = payload["profile_version"]
@@ -84,6 +88,8 @@ def validate_synthetic_run_payload(payload: dict) -> dict[str, str | int]:
     attempt_number = payload["attempt_number"]
     if not isinstance(run_id, str) or str(UUID(run_id)) != run_id:
         raise ValueError("Synthetic run ID is invalid.")
+    if not isinstance(workspace_id, str) or str(UUID(workspace_id)) != workspace_id:
+        raise ValueError("Synthetic workspace ID is invalid.")
     if not isinstance(plan_hash, str) or not _PLAN_HASH_PATTERN.fullmatch(plan_hash):
         raise ValueError("Synthetic run plan hash is invalid.")
     if not isinstance(profile_id, str) or not isinstance(profile_version, str):
@@ -99,6 +105,7 @@ def validate_synthetic_run_payload(payload: dict) -> dict[str, str | int]:
         raise ValueError("Synthetic run payload exceeds the byte bound.")
     return {
         "run_id": run_id,
+        "workspace_id": workspace_id,
         "plan_hash": plan_hash,
         "profile_id": profile_id,
         "profile_version": profile_version,

@@ -94,7 +94,13 @@ def _path_matches_rule(path: str, rule: str) -> bool:
 class ScopeGovernanceService:
     """Fail-closed policy evaluator operating strictly on DB metadata and simulated inputs."""
 
-    def __init__(self, db: Session, audit_service: AuditService | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        audit_service: AuditService | None = None,
+        workspace_id: UUID | None = None,
+    ) -> None:
+        self.workspace_id = workspace_id
         self.targets = TargetRepository(db)
         self.policies = ScopePolicyRepository(db)
         self.audit = audit_service or AuditService(db)
@@ -144,7 +150,10 @@ class ScopeGovernanceService:
                 source_module=payload.source_module,
             )
 
-        target = self.targets.get_by_id(target_id)
+        target = self.targets.get_by_id(
+            target_id,
+            workspace_id=self.workspace_id,
+        )
         if target is None:
             return self._record_decision(
                 target_id=target_id,
@@ -184,7 +193,10 @@ class ScopeGovernanceService:
                 source_module=payload.source_module,
             )
 
-        policy: ScopePolicy | None = self.policies.get_active_for_target(target.id)
+        policy: ScopePolicy | None = self.policies.get_active_for_target(
+            target.id,
+            workspace_id=self.workspace_id,
+        )
         if policy is None:
             return self._record_decision(
                 target_id=target_id,

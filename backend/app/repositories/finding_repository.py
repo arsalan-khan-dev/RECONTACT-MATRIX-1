@@ -22,18 +22,31 @@ class FindingRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def get_by_id(self, finding_id: UUID) -> Finding | None:
+    def get_by_id(self, finding_id: UUID, workspace_id: UUID | None = None) -> Finding | None:
         """Fetch a finding by primary key."""
-        return self.db.get(Finding, finding_id)
+        if workspace_id is None:
+            return None
+        stmt = select(Finding).where(
+            Finding.id == finding_id,
+            Finding.workspace_id == workspace_id,
+        )
+        return self.db.scalar(stmt)
 
     def list_profile_fixtures(
-        self, assessment_id: UUID, profile_id: str, fixture_ids: list[str]
+        self,
+        assessment_id: UUID,
+        profile_id: str,
+        fixture_ids: list[str],
+        workspace_id: UUID | None = None,
     ) -> list[Finding]:
         """Return persisted findings matching selected profile fixture identifiers."""
+        if workspace_id is None:
+            return []
         stmt = (
             select(Finding)
             .where(
                 Finding.assessment_id == assessment_id,
+                Finding.workspace_id == workspace_id,
                 Finding.source_profile_id == profile_id,
                 Finding.source_fixture_id.in_(fixture_ids),
             )
@@ -44,6 +57,7 @@ class FindingRepository:
     def list_findings(
         self,
         *,
+        workspace_id: UUID | None = None,
         assessment_id: UUID | None = None,
         target_id: UUID | None = None,
         severity: FindingSeverity | None = None,
@@ -54,7 +68,9 @@ class FindingRepository:
         offset: int = 0,
     ) -> tuple[list[Finding], int]:
         """Return filtered, paginated findings ordered newest-first."""
-        filters = []
+        if workspace_id is None:
+            return [], 0
+        filters = [Finding.workspace_id == workspace_id]
         if assessment_id is not None:
             filters.append(Finding.assessment_id == assessment_id)
         if target_id is not None:
@@ -85,6 +101,7 @@ class FindingRepository:
     def create(
         self,
         *,
+        workspace_id: UUID,
         assessment_id: UUID,
         target_id: UUID,
         title: str,
@@ -103,6 +120,7 @@ class FindingRepository:
     ) -> Finding:
         """Insert a new open synthetic Finding."""
         finding = Finding(
+            workspace_id=workspace_id,
             assessment_id=assessment_id,
             target_id=target_id,
             title=title,

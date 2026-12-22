@@ -17,7 +17,11 @@ import { useAuth } from "../auth/AuthContext";
 import { AssessmentFormModal } from "./AssessmentFormModal";
 import { AuthorizationRecordsPanel } from "./AuthorizationRecordsPanel";
 import { SyntheticProfilesPanel } from "./SyntheticProfilesPanel";
-import type { TargetRead } from "../../types/governance";
+import {
+  UNIVERSAL_ASSESSMENT_MODULES,
+  type ExecutionMode,
+  type TargetRead,
+} from "../../types/governance";
 import type {
   AssessmentCreatePayload,
   AssessmentRead,
@@ -352,11 +356,13 @@ export function AssessmentDetailPage() {
   const canWrite = user?.role === "admin" || user?.role === "analyst";
   const isAdmin = user?.role === "admin";
   const [reviewDecision, setReviewDecision] = useState<"approve" | "reject" | null>(null);
-  const [executionMode, setExecutionMode] = useState<
-    "synthetic" | "controlled_local" | "authorized_architecture" | "authorized_config"
-  >("synthetic");
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>("synthetic");
+  const [selectedModules, setSelectedModules] = useState<string[]>(() =>
+    UNIVERSAL_ASSESSMENT_MODULES.map((m) => m.id),
+  );
   const [editOpen, setEditOpen] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
+  const [runError, setRunError] = useState<unknown>(null);
 
   const detailQuery = useQuery({
     queryKey: ["assessment", id],
@@ -374,6 +380,22 @@ export function AssessmentDetailPage() {
       adapter.execution_mode === "authorized_config",
   );
   const authorizedConfigEnabled = authorizedConfigAdapter?.enabled === true;
+  const authorizedLiveAdapter = adapterCatalogQuery.data?.find(
+    (adapter) =>
+      adapter.adapter_id === "authorized.live-http.v1" &&
+      adapter.execution_mode === "authorized_live",
+  );
+  const authorizedLiveEnabled = authorizedLiveAdapter?.enabled === true;
+  const targetDetailQuery = useQuery({
+    queryKey: ["target", detailQuery.data?.target_id],
+    queryFn: () => apiClient.getTarget(detailQuery.data?.target_id ?? ""),
+    enabled: Boolean(detailQuery.data?.target_id) && executionMode === "authorized_live",
+  });
+  const scopePoliciesQuery = useQuery({
+    queryKey: ["scope-policies", detailQuery.data?.target_id],
+    queryFn: () => apiClient.listScopePolicies(detailQuery.data?.target_id ?? ""),
+    enabled: Boolean(detailQuery.data?.target_id) && executionMode === "authorized_live",
+  });
   const summaryQuery = useQuery({
     queryKey: ["assessment-summary", id],
     queryFn: () => apiClient.getAssessmentSummary(id),
@@ -393,6 +415,7 @@ export function AssessmentDetailPage() {
       if (action === "complete") return apiClient.completeAssessment(id);
       return apiClient.cancelAssessment(id);
     },
+    onMutate: () => setActionError(null),
     onSuccess: refresh,
     onError: setActionError,
   });
@@ -407,13 +430,19 @@ export function AssessmentDetailPage() {
             }
           : executionMode === "authorized_config"
             ? { execution_mode: "authorized_config" }
-          : { execution_mode: executionMode, profile_id: "synthetic_only", profile_version: "1" },
+            : executionMode === "authorized_live"
+              ? {
+                  execution_mode: "authorized_live",
+                  selected_modules: selectedModules,
+                }
+              : { execution_mode: executionMode, profile_id: "synthetic_only", profile_version: "1" },
       ),
+    onMutate: () => setRunError(null),
     onSuccess: async (run) => {
       await refresh();
       navigate(`/runs/${run.id}`);
     },
-    onError: setActionError,
+    onError: setRunError,
   });
   const reviewMutation = useMutation({
     mutationFn: ({ decision, review_note }: { decision: "approve" | "reject"; review_note?: string }) =>
@@ -422,6 +451,7 @@ export function AssessmentDetailPage() {
         review_note: review_note ?? "",
         expected_updated_at: assessment?.updated_at,
       }),
+    onMutate: () => setActionError(null),
     onSuccess: async () => {
       setReviewDecision(null);
       await refresh();
@@ -431,6 +461,7 @@ export function AssessmentDetailPage() {
   });
   const editMutation = useMutation({
     mutationFn: (payload: AssessmentUpdatePayload) => apiClient.updateAssessment(id, payload),
+    onMutate: () => setActionError(null),
     onSuccess: async () => {
       setEditOpen(false);
       await refresh();
@@ -477,6 +508,13 @@ export function AssessmentDetailPage() {
     isAdmin &&
     assessment.status === "pending_approval" &&
     (assessment.created_by === user?.id || assessment.submitted_by === user?.id);
+  const runErrorView = runError ? (
+    isForbidden(runError) ? (
+      <PermissionDenied message="Your role is not permitted to create assessment runs." />
+    ) : (
+      <ErrorState title="Run Creation Failed" message={errorText(runError, "Run creation failed.")} />
+    )
+  ) : null;
   const canReview =
     isAdmin &&
     assessment.status === "pending_approval" &&
@@ -522,6 +560,7 @@ export function AssessmentDetailPage() {
           {pinnedPolicyWarning}
         </div>
       )}
+      {runErrorView}
       <Card>
         <CardHeader><CardTitle>Assessment Lifecycle</CardTitle></CardHeader>
         <CardContent className="space-y-4">
@@ -543,58 +582,188 @@ export function AssessmentDetailPage() {
                   Submit for approval
                 </Button>
               )}
-              {canWrite && pinnedPolicyUsable && ["approved", "in_progress"].includes(assessment.status) && (
-                <div className="flex flex-wrap items-end gap-2">
-                  <label className="space-y-1 text-xs text-text-secondary">
-                    Execution mode
-                    <Select
-                      aria-label="Assessment execution mode"
-                      value={executionMode}
-                      onChange={(event) => setExecutionMode(event.target.value as typeof executionMode)}
+              {canWrite && pinnedPolicyUsable && ["approved", "in_progress"].includes(assessment.status) && (() => {
+                const pinnedPolicy = assessment.pinned_scope_policy;
+                const matchedPolicy = scopePoliciesQuery.data?.find((p) => p.id === pinnedPolicy.id);
+                const allowedPaths = matchedPolicy?.allowed_path_prefixes?.join(", ") || "/";
+                const excludedPaths = matchedPolicy?.excluded_paths?.length
+                  ? matchedPolicy.excluded_paths.join(", ")
+                  : "None";
+                return (
+                  <div className="flex w-full flex-wrap items-end gap-2">
+                    <label className="space-y-1 text-xs text-text-secondary">
+                      Execution mode
+                      <Select
+                        aria-label="Assessment execution mode"
+                        value={executionMode}
+                        onChange={(event) => setExecutionMode(event.target.value as ExecutionMode)}
+                      >
+                        <option value="synthetic">Synthetic</option>
+                        <option value="controlled_local">Controlled Local Fixture</option>
+                        <option value="authorized_architecture">Authorized Architecture (not executable)</option>
+                        <option value="authorized_config" disabled={!authorizedConfigEnabled}>
+                          {authorizedConfigEnabled
+                            ? "Authorized HTTPS Configuration"
+                            : adapterCatalogQuery.isLoading
+                              ? "Authorized HTTPS Configuration (checking server catalog)"
+                              : adapterCatalogQuery.isError
+                                ? "Authorized HTTPS Configuration (catalog unavailable)"
+                                : "Authorized HTTPS Configuration (not enabled by server)"}
+                        </option>
+                        <option value="authorized_live" disabled={!authorizedLiveEnabled}>
+                          {authorizedLiveEnabled
+                            ? "Authorized Live Web & API Assessment"
+                            : adapterCatalogQuery.isLoading
+                              ? "Authorized Live Web & API Assessment (checking server catalog)"
+                              : adapterCatalogQuery.isError
+                                ? "Authorized Live Web & API Assessment (catalog unavailable)"
+                                : "Authorized Live Web & API Assessment (not enabled by server)"}
+                        </option>
+                      </Select>
+                    </label>
+                    <Button
+                      size="sm"
+                      loading={createRunMutation.isPending}
+                      disabled={
+                        (executionMode === "authorized_config" && !authorizedConfigEnabled) ||
+                        (executionMode === "authorized_live" &&
+                          (!authorizedLiveEnabled || selectedModules.length === 0))
+                      }
+                      onClick={() => createRunMutation.mutate()}
                     >
-                      <option value="synthetic">Synthetic</option>
-                      <option value="controlled_local">Controlled Local Fixture</option>
-                      <option value="authorized_architecture">Authorized Architecture (not executable)</option>
-                      <option value="authorized_config" disabled={!authorizedConfigEnabled}>
-                        {authorizedConfigEnabled
-                          ? "Authorized HTTPS Configuration"
-                          : adapterCatalogQuery.isLoading
-                            ? "Authorized HTTPS Configuration (checking server catalog)"
-                            : adapterCatalogQuery.isError
-                              ? "Authorized HTTPS Configuration (catalog unavailable)"
-                              : "Authorized HTTPS Configuration (not enabled by server)"}
-                      </option>
-                    </Select>
-                  </label>
-                  <Button
-                    size="sm"
-                    loading={createRunMutation.isPending}
-                    disabled={executionMode === "authorized_config" && !authorizedConfigEnabled}
-                    onClick={() => createRunMutation.mutate()}
-                  >
-                    {executionMode === "synthetic"
-                      ? "Create synthetic run"
-                      : executionMode === "authorized_config"
-                        ? "Create authorized HTTPS configuration run"
-                        : "Create run plan"}
-                  </Button>
-                  <p className="basis-full text-xs text-text-muted">
-                    {executionMode === "controlled_local"
-                      ? "Requires an approved authorization evidence reference and scope for controlled-fixture:8081 (/web and /api). The fixed adapter does not contact the target record."
-                      : executionMode === "authorized_config"
-                        ? authorizedConfigEnabled
-                          ? "Pre-run warning: this mode sends one read-only HTTPS GET to the exact approved hostname, follows no redirects, performs no crawl, uses no authentication, and makes no state changes. The hostname must be covered by both the approved authorization and active scope policy, and ownership must be independently verified before running. The default Compose worker is on an internal-only network with no external egress; external execution requires a separately reviewed egress path."
-                          : adapterCatalogQuery.isLoading
-                            ? "Checking the server catalog; this mode stays unavailable until authorized.https-config.v1 is explicitly enabled."
-                            : adapterCatalogQuery.isError
-                              ? "Unavailable: the server catalog could not be verified, so authorized.https-config.v1 remains disabled."
-                              : "Unavailable: the server adapter catalog does not explicitly enable authorized.https-config.v1."
-                      : executionMode === "authorized_architecture"
-                        ? "Governance-only plan. External target execution is disabled and dispatch will be rejected."
-                        : "Data-only synthetic execution; no target network requests."}
-                  </p>
-                </div>
-              )}
+                      {executionMode === "synthetic"
+                        ? "Create synthetic run"
+                        : executionMode === "authorized_config"
+                          ? "Create authorized HTTPS configuration run"
+                          : executionMode === "authorized_live"
+                            ? "Create authorized live assessment run"
+                            : "Create run plan"}
+                    </Button>
+                    <p className="basis-full text-xs text-text-muted">
+                      {executionMode === "controlled_local"
+                        ? "Requires an approved authorization evidence reference and scope for controlled-fixture:8081 (/web and /api). The fixed adapter does not contact the target record."
+                        : executionMode === "authorized_config"
+                          ? authorizedConfigEnabled
+                            ? "Pre-run warning: this mode sends one read-only HTTPS GET to the exact approved hostname, follows no redirects, performs no crawl, uses no authentication, and makes no state changes. The hostname must be covered by both the approved authorization and active scope policy, and ownership must be independently verified before running. The default Compose worker is on an internal-only network with no external egress; external execution requires a separately reviewed egress path."
+                            : adapterCatalogQuery.isLoading
+                              ? "Checking the server catalog; this mode stays unavailable until authorized.https-config.v1 is explicitly enabled."
+                              : adapterCatalogQuery.isError
+                                ? "Unavailable: the server catalog could not be verified, so authorized.https-config.v1 remains disabled."
+                                : "Unavailable: the server adapter catalog does not explicitly enable authorized.https-config.v1."
+                          : executionMode === "authorized_live"
+                            ? authorizedLiveEnabled
+                              ? "Bounded read-only live HTTP/API assessment within the pinned scope policy's allowed hostnames, path prefixes, excluded paths, and rate limit."
+                              : adapterCatalogQuery.isLoading
+                                ? "Checking the server catalog; this mode stays unavailable until authorized.live-http.v1 is explicitly enabled."
+                                : adapterCatalogQuery.isError
+                                  ? "Unavailable: the server catalog could not be verified, so authorized.live-http.v1 remains disabled."
+                                  : "Unavailable: the server adapter catalog does not explicitly enable authorized.live-http.v1."
+                            : executionMode === "authorized_architecture"
+                              ? "Governance-only plan. External target execution is disabled and dispatch will be rejected."
+                              : "Data-only synthetic execution; no target network requests."}
+                    </p>
+                    {executionMode === "authorized_live" && (
+                      <div className="basis-full space-y-3 rounded-md border border-border bg-surface/60 p-3 text-xs">
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold text-text-primary">Assessment Modules</p>
+                            <div className="flex gap-2">
+                              <button
+                                type="button"
+                                className="text-brand hover:underline"
+                                onClick={() => setSelectedModules(UNIVERSAL_ASSESSMENT_MODULES.map((m) => m.id))}
+                              >
+                                Select all
+                              </button>
+                              <button
+                                type="button"
+                                className="text-text-muted hover:underline"
+                                onClick={() => setSelectedModules([])}
+                              >
+                                Clear all
+                              </button>
+                            </div>
+                          </div>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            {UNIVERSAL_ASSESSMENT_MODULES.map((mod) => {
+                              const checked = selectedModules.includes(mod.id);
+                              return (
+                                <label
+                                  key={mod.id}
+                                  className="flex cursor-pointer items-start gap-2 rounded border border-border bg-surface p-2"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    className="mt-0.5"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      setSelectedModules((prev) =>
+                                        e.target.checked
+                                          ? [...prev, mod.id]
+                                          : prev.filter((item) => item !== mod.id),
+                                      );
+                                    }}
+                                  />
+                                  <span className="space-y-0.5">
+                                    <span className="block font-medium text-text-primary">{mod.label}</span>
+                                    <span className="block text-[11px] text-text-muted">{mod.description}</span>
+                                    <span className="block font-mono text-[10px] text-text-secondary">
+                                      Provenance: {mod.provenance}
+                                    </span>
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                          {selectedModules.length === 0 && (
+                            <p className="text-status-warning">Select at least one assessment module to create a draft run.</p>
+                          )}
+                        </div>
+                        <div className="space-y-1.5 border-t border-border pt-3" aria-label="Execution Plan Review">
+                          <p className="font-semibold text-text-primary">Execution Plan Review</p>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <p>
+                              <span className="text-text-muted">Target:</span>{" "}
+                              {assessment.target_name}
+                              {targetDetailQuery.data?.base_url ? ` (${targetDetailQuery.data.base_url})` : ""}
+                            </p>
+                            <p>
+                              <span className="text-text-muted">Pinned scope policy:</span>{" "}
+                              v{pinnedPolicy.version} ({pinnedPolicy.policy_status}, {pinnedPolicy.authorization_status})
+                            </p>
+                            <p>
+                              <span className="text-text-muted">Allowed paths:</span>{" "}
+                              <span className="font-mono">{allowedPaths}</span>
+                            </p>
+                            <p>
+                              <span className="text-text-muted">Excluded paths:</span>{" "}
+                              <span className="font-mono">{excludedPaths}</span>
+                            </p>
+                            <p>
+                              <span className="text-text-muted">Rate limit:</span>{" "}
+                              {pinnedPolicy.max_requests_per_sec} req/s ({pinnedPolicy.scan_intensity})
+                            </p>
+                            <p>
+                              <span className="text-text-muted">Selected modules:</span>{" "}
+                              {selectedModules.length > 0
+                                ? UNIVERSAL_ASSESSMENT_MODULES.filter((m) => selectedModules.includes(m.id))
+                                    .map((m) => m.label)
+                                    .join(", ")
+                                : "None"}
+                            </p>
+                          </div>
+                          <p className="pt-1 text-[11px] text-text-muted">
+                            Creates a draft <span className="font-mono">authorized_live</span> run
+                            (does not execute immediately; requires submit, separate admin approval,
+                            and dispatch). &ldquo;Mark assessment in progress (record only)&rdquo;
+                            only updates the assessment governance status.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
               {canReview && (
                 <>
                   {canApprove && (
@@ -604,7 +773,9 @@ export function AssessmentDetailPage() {
                 </>
               )}
               {canStart && (
-                <Button size="sm" onClick={() => lifecycleMutation.mutate("start")}>Start record workflow</Button>
+                <Button size="sm" variant="secondary" onClick={() => lifecycleMutation.mutate("start")}>
+                  Mark assessment in progress (record only)
+                </Button>
               )}
               {canComplete && (
                 <Button size="sm" onClick={() => lifecycleMutation.mutate("complete")}>Complete</Button>

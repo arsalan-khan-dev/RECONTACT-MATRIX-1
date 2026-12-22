@@ -41,3 +41,32 @@ export interface AuthConfigRead {
   dev_registration_enabled: boolean;
   initial_admin_required: boolean;
 }
+
+export interface WorkspaceRead {
+  id: string;
+  name: string;
+  slug: string;
+  status: "active" | "archived";
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  membership_role?: "admin" | "analyst" | "viewer" | null;
+}
+
+export interface WorkspaceCreatePayload {
+  name: string;
+  slug: string;
+}
+
+export interface TargetCredentialStatusRead {
+  configured: boolean;
+  auth_type: "basic" | "bearer" | "api_key" | null;
+  updated_at: string | null;
+}
+
+export interface TargetCredentialWritePayload {
+  auth_type: "basic" | "bearer" | "api_key";
+  username?: string | null;
+  secret: string;
+  header_name?: string | null;
+}

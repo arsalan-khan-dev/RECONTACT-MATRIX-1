@@ -1,5 +1,6 @@
 """Bounded PostgreSQL outbox publisher for allowlisted worker tasks."""
 
+import argparse
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -7,7 +8,10 @@ from celery import Celery
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.assessment_run import AssessmentRun
+from app.core.config import Settings, get_settings
+from app.core.logging import get_logger
+from app.db.session import get_session_factory
+from app.models.assessment_run import AssessmentRun, AssessmentRunStatus
 from app.models.run_dispatch import RunDispatchOutbox, RunDispatchStatus
 from app.services.assessment_adapters import (
     LOCAL_TASK_NAME,
@@ -16,6 +20,12 @@ from app.services.assessment_adapters import (
 from app.services.authorized_config_contract import (
     AUTHORIZED_CONFIG_TASK_NAME,
     validate_authorized_config_run_payload,
+)
+from app.services.authorized_live_contract import (
+    AUTHORIZED_LIVE_ADAPTER_ID,
+    AUTHORIZED_LIVE_MODE,
+    AUTHORIZED_LIVE_TASK_NAME,
+    validate_authorized_live_run_payload,
 )
 from app.services.run_dispatch_service import RunDispatchService
 from app.services.synthetic_worker_profiles import validate_synthetic_run_payload
@@ -28,6 +38,7 @@ from app.workers.celery_app import (
 
 MAX_PAYLOAD_FIELDS = 8
 MAX_PAYLOAD_BYTES = 4096
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -83,9 +94,21 @@ class OutboxDispatcher:
         dispatched = 0
         failed = 0
         retried = 0
-        governance = RunDispatchService(self.db)
-
         for row in rows:
+            run = self.db.get(AssessmentRun, row.run_id)
+            if row.task_name != HEALTH_TASK_NAME and (
+                run is None or run.status != AssessmentRunStatus.QUEUED
+            ):
+                row.status = RunDispatchStatus.BLOCKED
+                row.last_error_code = "run_not_queued"
+                row.updated_at = now
+                failed += 1
+                continue
+
+            governance = RunDispatchService(
+                self.db,
+                workspace_id=row.workspace_id,
+            )
             try:
                 task_name = validate_task_name(row.task_name)
             except ValueError:
@@ -98,6 +121,10 @@ class OutboxDispatcher:
                 continue
 
             try:
+                if row.workspace_id is not None:
+                    run = self.db.get(AssessmentRun, row.run_id)
+                    if run is None or run.workspace_id != row.workspace_id:
+                        raise ValueError("Dispatch outbox workspace does not match its run.")
                 if task_name == HEALTH_TASK_NAME:
                     payload = health_payload(row.correlation_id)
                 elif task_name == SYNTHETIC_RUN_TASK_NAME:
@@ -113,6 +140,7 @@ class OutboxDispatcher:
                         or payload["correlation_id"] != row.correlation_id
                         or payload["correlation_id"] != run.correlation_id
                         or payload["attempt_number"] != row.attempt_count
+                        or payload["workspace_id"] != str(run.workspace_id)
                     ):
                         raise ValueError("Synthetic dispatch payload does not match its run.")
                 elif task_name == LOCAL_TASK_NAME:
@@ -129,6 +157,7 @@ class OutboxDispatcher:
                         or payload["correlation_id"] != row.correlation_id
                         or payload["correlation_id"] != run.correlation_id
                         or payload["attempt_number"] != row.attempt_count
+                        or payload["workspace_id"] != str(run.workspace_id)
                     ):
                         raise ValueError(
                             "Controlled-local dispatch payload does not match its run."
@@ -146,9 +175,29 @@ class OutboxDispatcher:
                         or payload["correlation_id"] != row.correlation_id
                         or payload["correlation_id"] != run.correlation_id
                         or payload["attempt_number"] != row.attempt_count
+                        or payload["workspace_id"] != str(run.workspace_id)
                     ):
                         raise ValueError(
                             "Authorized configuration dispatch payload does not match its run."
+                        )
+                elif task_name == AUTHORIZED_LIVE_TASK_NAME:
+                    payload = validate_authorized_live_run_payload(row.payload)
+                    run = self.db.get(AssessmentRun, row.run_id)
+                    if (
+                        run is None
+                        or run.execution_mode != AUTHORIZED_LIVE_MODE
+                        or run.adapter_id != AUTHORIZED_LIVE_ADAPTER_ID
+                        or payload["run_id"] != str(run.id)
+                        or payload["plan_hash"] != row.plan_hash
+                        or payload["plan_hash"] != run.plan_hash
+                        or payload["hostname"] != run.target_hostname
+                        or payload["correlation_id"] != row.correlation_id
+                        or payload["correlation_id"] != run.correlation_id
+                        or payload["attempt_number"] != row.attempt_count
+                        or payload["workspace_id"] != str(run.workspace_id)
+                    ):
+                        raise ValueError(
+                            "Authorized live dispatch payload does not match its run."
                         )
                 else:
                     raise ValueError("Task name is not supported.")
@@ -187,6 +236,13 @@ class OutboxDispatcher:
                     failed += 1
 
         self.db.commit()
+        logger.info(
+            "outbox.dispatch.completed",
+            dispatched=dispatched,
+            failed=failed,
+            retried=retried,
+            batch_count=len(rows),
+        )
         return DispatchResult(
             dispatched=dispatched,
             failed=failed,
@@ -207,3 +263,70 @@ def dispatch_pending_outbox(
 
 
 reconcile_pending_outbox = dispatch_pending_outbox
+
+
+def run_outbox_dispatch_once(
+    *,
+    limit: int | None = None,
+    settings_override: Settings | None = None,
+    app: Celery | None = None,
+) -> dict[str, int | str]:
+    """Run one bounded outbox dispatch pass using a managed database session."""
+    settings = settings_override or get_settings()
+    if not settings.WORKER_ENABLED:
+        logger.info(
+            "outbox.dispatch.skipped",
+            reason="worker_disabled",
+            dispatched=0,
+            failed=0,
+            retried=0,
+        )
+        return {
+            "status": "skipped",
+            "reason": "worker_disabled",
+            "dispatched": 0,
+            "failed": 0,
+            "retried": 0,
+        }
+
+    db = get_session_factory()()
+    try:
+        result = OutboxDispatcher(db=db, app=app or celery_app).dispatch_pending(limit)
+        logger.info(
+            "outbox.dispatch.runner_completed",
+            dispatched=result.dispatched,
+            failed=result.failed,
+            retried=result.retried,
+        )
+        return {
+            "status": "ok",
+            "dispatched": result.dispatched,
+            "failed": result.failed,
+            "retried": result.retried,
+        }
+    except Exception:
+        db.rollback()
+        logger.exception("outbox.dispatch.runner_failed")
+        raise
+    finally:
+        db.close()
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entrypoint for dispatching pending outbox rows."""
+    parser = argparse.ArgumentParser(
+        description="Dispatch pending run_dispatch_outbox rows to Celery."
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Maximum number of pending outbox rows to dispatch in this run.",
+    )
+    args = parser.parse_args(argv)
+    run_outbox_dispatch_once(limit=args.limit)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

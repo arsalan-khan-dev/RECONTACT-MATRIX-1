@@ -1,0 +1,10 @@
+erDiagram
+  USERS ||--o{ TARGETS : creates
+  TARGETS ||--o{ SCOPE_POLICIES : has
+  TARGETS ||--o{ ASSESSMENTS : used_by
+  SCOPE_POLICIES ||--o{ ASSESSMENTS : pins
+  ASSESSMENTS ||--o{ ASSESSMENT_RUNS : has
+  ASSESSMENT_RUNS ||--o{ RUN_APPROVALS : reviewed_by
+  ASSESSMENTS ||--o{ FINDINGS : produces
+  FINDINGS ||--o{ FINDING_EVIDENCE : supports
+  ASSESSMENTS ||--o{ REPORT_RECORDS : exports

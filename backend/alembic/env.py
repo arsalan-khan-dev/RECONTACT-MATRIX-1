@@ -21,6 +21,7 @@ from app.models import (  # noqa: F401 — register ORM models
     Finding,
     FindingEvidence,
     OpenApiImportBatch,
+    ProtocolInventoryImport,
     ReportArtifact,
     ReportRecord,
     RunApproval,
@@ -29,6 +30,7 @@ from app.models import (  # noqa: F401 — register ORM models
     RunEvent,
     ScopePolicy,
     Target,
+    TargetCredential,
     User,
 )
 

@@ -40,6 +40,12 @@ class Target(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Registered isolated laboratory target (metadata only; no network permissions implied)."""
 
     __tablename__ = "targets"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
 
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -78,4 +84,9 @@ class Target(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     updater: Mapped["User | None"] = relationship("User", foreign_keys=[updated_by])
 
 
-Index("uq_targets_name_lower", func.lower(Target.name), unique=True)
+Index(
+    "uq_targets_workspace_name_lower",
+    Target.workspace_id,
+    func.lower(Target.name),
+    unique=True,
+)

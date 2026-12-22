@@ -25,9 +25,14 @@ class AssessmentRunCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     execution_mode: Literal[
-        "synthetic", "controlled_local", "authorized_architecture", "authorized_config"
+        "synthetic",
+        "controlled_local",
+        "authorized_architecture",
+        "authorized_config",
+        "authorized_live",
     ] = "synthetic"
     local_fixture_id: str | None = Field(default=None, max_length=80)
+    selected_modules: list[str] | None = Field(default=None, max_length=20)
     profile_id: str = Field(default="synthetic_only", min_length=2, max_length=64)
     profile_version: str = Field(default="1", min_length=1, max_length=32)
     synthetic_fixture_id: str | None = Field(default=None, max_length=128)
@@ -99,6 +104,37 @@ class AssessmentRunSubmit(BaseModel):
 
 
 class AssessmentRunCancellationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=10, max_length=1000)
+    expected_revision: int | None = Field(
+        default=None,
+        ge=1,
+        validation_alias=AliasChoices("expected_revision", "revision"),
+    )
+    expected_updated_at: datetime | None = None
+
+    @field_validator("reason")
+    @classmethod
+    def sanitize_reason(cls, value: str) -> str:
+        cleaned = sanitize_string(value.strip(), max_length=1000)
+        if len(cleaned) < 10:
+            raise ValueError("reason must contain at least 10 characters.")
+        return cleaned
+
+
+class AssessmentRunPauseResumeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int | None = Field(
+        default=None,
+        ge=1,
+        validation_alias=AliasChoices("expected_revision", "revision"),
+    )
+    expected_updated_at: datetime | None = None
+
+
+class AssessmentRunStaleRecoveryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str = Field(min_length=10, max_length=1000)
@@ -181,10 +217,15 @@ class AssessmentRunRead(BaseModel):
     scope_policy_version: int
     authorization_id: UUID | None
     execution_mode: Literal[
-        "synthetic", "controlled_local", "authorized_architecture", "authorized_config"
+        "synthetic",
+        "controlled_local",
+        "authorized_architecture",
+        "authorized_config",
+        "authorized_live",
     ]
     adapter_id: str
     local_fixture_id: str | None
+    selected_modules: list[str] | None = None
     target_hostname: str | None
     profile_id: str
     profile_version: str
@@ -230,7 +271,11 @@ class RunApprovalRead(BaseModel):
     scope_policy_version: int
     authorization_id: UUID | None
     execution_mode: Literal[
-        "synthetic", "controlled_local", "authorized_architecture", "authorized_config"
+        "synthetic",
+        "controlled_local",
+        "authorized_architecture",
+        "authorized_config",
+        "authorized_live",
     ]
     adapter_id: str
     target_hostname: str | None

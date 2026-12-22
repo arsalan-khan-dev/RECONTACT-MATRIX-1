@@ -16,17 +16,33 @@ class AssessmentRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def get_by_id(self, assessment_id: UUID) -> Assessment | None:
+    def get_by_id(self, assessment_id: UUID, workspace_id: UUID | None = None) -> Assessment | None:
         """Fetch an assessment by primary key."""
-        return self.db.get(Assessment, assessment_id)
+        if workspace_id is None:
+            return None
+        stmt = select(Assessment).where(
+            Assessment.id == assessment_id,
+            Assessment.workspace_id == workspace_id,
+        )
+        return self.db.scalar(stmt)
 
-    def get_by_id_for_update(self, assessment_id: UUID) -> Assessment | None:
-        stmt = select(Assessment).where(Assessment.id == assessment_id).with_for_update()
+    def get_by_id_for_update(
+        self,
+        assessment_id: UUID,
+        workspace_id: UUID | None = None,
+    ) -> Assessment | None:
+        if workspace_id is None:
+            return None
+        stmt = select(Assessment).where(
+            Assessment.id == assessment_id,
+            Assessment.workspace_id == workspace_id,
+        ).with_for_update()
         return self.db.scalar(stmt)
 
     def list_assessments(
         self,
         *,
+        workspace_id: UUID | None = None,
         target_id: UUID | None = None,
         status: AssessmentStatus | None = None,
         assessment_type: AssessmentType | None = None,
@@ -35,7 +51,9 @@ class AssessmentRepository:
         offset: int = 0,
     ) -> tuple[list[Assessment], int]:
         """Return filtered, paginated assessments ordered newest-first."""
-        filters = []
+        if workspace_id is None:
+            return [], 0
+        filters = [Assessment.workspace_id == workspace_id]
         if target_id is not None:
             filters.append(Assessment.target_id == target_id)
         if status is not None:
@@ -61,6 +79,7 @@ class AssessmentRepository:
     def create(
         self,
         *,
+        workspace_id: UUID,
         target_id: UUID,
         scope_policy_id: UUID,
         name: str,
@@ -71,6 +90,7 @@ class AssessmentRepository:
     ) -> Assessment:
         """Insert a new draft Assessment pinned to an authorized target and scope policy."""
         assessment = Assessment(
+            workspace_id=workspace_id,
             target_id=target_id,
             scope_policy_id=scope_policy_id,
             name=name,

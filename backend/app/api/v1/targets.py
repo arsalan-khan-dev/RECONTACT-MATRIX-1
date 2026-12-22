@@ -6,7 +6,12 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_audit_service, require_roles
+from app.api.deps import (
+    ActiveWorkspaceContext,
+    get_active_workspace,
+    get_workspace_audit_service,
+    require_workspace_roles,
+)
 from app.db.session import get_db
 from app.models.target import TargetStatus, TargetType
 from app.models.user import User, UserRole
@@ -31,21 +36,31 @@ _WRITE_ROLES = (UserRole.ADMIN, UserRole.ANALYST)
 
 def _get_target_service(
     db: Annotated[Session, Depends(get_db)],
-    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    audit_service: Annotated[AuditService, Depends(get_workspace_audit_service)],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
 ) -> TargetService:
-    return TargetService(db=db, audit_service=audit_service)
+    return TargetService(
+        db=db,
+        audit_service=audit_service,
+        workspace_id=workspace.workspace_id,
+    )
 
 
 def _get_governance_service(
     db: Annotated[Session, Depends(get_db)],
-    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    audit_service: Annotated[AuditService, Depends(get_workspace_audit_service)],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
 ) -> ScopeGovernanceService:
-    return ScopeGovernanceService(db=db, audit_service=audit_service)
+    return ScopeGovernanceService(
+        db=db,
+        audit_service=audit_service,
+        workspace_id=workspace.workspace_id,
+    )
 
 
 @router.get("", response_model=PaginatedTargetsResponse)
 def list_targets(
-    _user: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _user: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[TargetService, Depends(_get_target_service)],
     status_filter: Annotated[TargetStatus | None, Query(alias="status")] = None,
     target_type: TargetType | None = None,
@@ -66,7 +81,7 @@ def list_targets(
 @router.post("", response_model=TargetRead, status_code=status.HTTP_201_CREATED)
 def create_target(
     payload: TargetCreate,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[TargetService, Depends(_get_target_service)],
 ) -> TargetRead:
     """Register a new draft isolated lab target (metadata only)."""
@@ -77,7 +92,7 @@ def create_target(
 @router.get("/{target_id}", response_model=TargetDetailRead)
 def get_target_detail(
     target_id: UUID,
-    _user: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _user: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[TargetService, Depends(_get_target_service)],
 ) -> TargetDetailRead:
     """Retrieve target metadata and its active scope policy summary."""
@@ -88,7 +103,7 @@ def get_target_detail(
 def update_target(
     target_id: UUID,
     payload: TargetUpdate,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[TargetService, Depends(_get_target_service)],
 ) -> TargetRead:
     """Update target metadata fields."""
@@ -99,7 +114,7 @@ def update_target(
 @router.post("/{target_id}/activate", response_model=TargetRead)
 def activate_target(
     target_id: UUID,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[TargetService, Depends(_get_target_service)],
     body: TargetLifecycleNote | None = None,
 ) -> TargetRead:
@@ -111,7 +126,7 @@ def activate_target(
 @router.post("/{target_id}/deactivate", response_model=TargetRead)
 def deactivate_target(
     target_id: UUID,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[TargetService, Depends(_get_target_service)],
     body: TargetLifecycleNote | None = None,
 ) -> TargetRead:
@@ -123,7 +138,7 @@ def deactivate_target(
 @router.post("/{target_id}/archive", response_model=TargetRead)
 def archive_target(
     target_id: UUID,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     service: Annotated[TargetService, Depends(_get_target_service)],
     body: TargetLifecycleNote | None = None,
 ) -> TargetRead:
@@ -136,7 +151,7 @@ def archive_target(
 def evaluate_simulated_scope(
     target_id: UUID,
     payload: ScopeEvaluationRequest,
-    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    operator: Annotated[User, Depends(require_workspace_roles(*_WRITE_ROLES))],
     governance: Annotated[ScopeGovernanceService, Depends(_get_governance_service)],
 ) -> ScopeDecisionRead:
     """Simulate internal scope governance evaluation (zero network requests)."""

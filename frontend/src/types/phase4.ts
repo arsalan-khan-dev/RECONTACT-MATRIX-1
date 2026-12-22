@@ -1,6 +1,10 @@
 export type AuthorizationDecision = "approve" | "reject";
 export type OwnershipVerificationStatus = "pending" | "verified" | "rejected";
-export type AuthorizationEvidenceType = "authorization_letter" | "domain_control" | "contract";
+export type AuthorizationEvidenceType =
+  | "authorization_letter"
+  | "domain_control"
+  | "contract"
+  | "local_fixture_consent";
 export type FindingConfidence = "tentative" | "firm" | "confirmed";
 export type FindingOrigin = "synthetic_fixture" | "authorized_import";
 export type ReviewDecision = "approve" | "reject";
@@ -131,6 +135,21 @@ export interface IntelligenceRunRead {
   summary?: string;
   result?: unknown;
   [key: string]: unknown;
+}
+
+export interface GeminiAssessmentSummaryRead {
+  provider: "google-gemini";
+  status: "completed";
+  is_advisory: boolean;
+  assessment_id: string;
+  finding_count: number;
+  summary: string;
+  explanation: string;
+  suggested_remediation: string;
+  severity_explanation: string;
+  assessment_summary: string;
+  source_records: Record<string, unknown>;
+  explanation_notice: string;
 }
 
 export interface ReviewItemRead {

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiClient } from "../../lib/apiClient";
+import { ApiClientError, apiClient } from "../../lib/apiClient";
 import type { AuthorizationDecision, AuthorizationRead } from "../../types/phase4";
 import { useAuth } from "../auth/AuthContext";
 import { Badge } from "../../components/ui/Badge";
@@ -18,7 +18,55 @@ const fieldClass =
   "w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text-primary";
 
 function toIso(value: string): string {
-  return new Date(value).toISOString();
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toISOString();
+}
+
+const VALIDATION_LOC_MAP: Record<string, string> = {
+  authorization_reference: "authorization_reference",
+  evidence_reference: "evidence_reference",
+  authorized_hostnames: "authorized_hostnames",
+  "evidence_metadata.type": "evidence_type",
+  "evidence_metadata.sha256": "evidence_sha256",
+  authorized_party: "authorized_party",
+  purpose: "purpose",
+  valid_from: "valid_from",
+  valid_until: "valid_until",
+};
+
+function parseValidationDetails(error: unknown): {
+  fieldErrors: Record<string, string>;
+  summaryMessage: string | null;
+} {
+  if (!(error instanceof ApiClientError) || !Array.isArray(error.details)) {
+    return { fieldErrors: {}, summaryMessage: null };
+  }
+  const fieldErrors: Record<string, string> = {};
+  const generalMessages: string[] = [];
+  for (const item of error.details) {
+    if (!item || typeof item !== "object") continue;
+    const rawMsg = typeof (item as { msg?: unknown }).msg === "string"
+      ? (item as { msg: string }).msg.replace(/^Value error,\s*/i, "").trim()
+      : "";
+    if (!rawMsg) continue;
+    const loc = Array.isArray((item as { loc?: unknown }).loc)
+      ? (item as { loc: unknown[] }).loc
+          .filter((part) => part !== "body" && typeof part === "string")
+          .map(String)
+      : [];
+    const mapped =
+      VALIDATION_LOC_MAP[loc.join(".")] ??
+      VALIDATION_LOC_MAP[loc[0] ?? ""];
+    if (mapped) {
+      if (!fieldErrors[mapped]) fieldErrors[mapped] = rawMsg;
+    } else {
+      generalMessages.push(rawMsg);
+    }
+  }
+  return {
+    fieldErrors,
+    summaryMessage: generalMessages.length ? generalMessages.join(" ") : null,
+  };
 }
 
 export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: string }) {
@@ -28,7 +76,7 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
   const [evidenceReference, setEvidenceReference] = useState("");
   const [authorizedHostnames, setAuthorizedHostnames] = useState("");
   const [evidenceType, setEvidenceType] = useState<
-    "authorization_letter" | "domain_control" | "contract"
+    "authorization_letter" | "domain_control" | "contract" | "local_fixture_consent"
   >("authorization_letter");
   const [evidenceSha256, setEvidenceSha256] = useState("");
   const [party, setParty] = useState("");
@@ -38,8 +86,18 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const [revokeReasons, setRevokeReasons] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<unknown>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const isAdmin = user?.role === "admin";
   const canWrite = user?.role === "analyst";
+
+  const clearFieldError = (field: string) => {
+    setFieldErrors((current) => {
+      if (!(field in current)) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  };
 
   const query = useQuery({
     queryKey: ["assessment-authorizations", assessmentId],
@@ -53,10 +111,12 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
       apiClient.createAssessmentAuthorization(assessmentId, {
         authorization_reference: reference.trim(),
         evidence_reference: evidenceReference.trim() || undefined,
-        authorized_hostnames: authorizedHostnames
-          .split(/[\n,]/)
-          .map((hostname) => hostname.trim())
-          .filter(Boolean),
+        authorized_hostnames: evidenceType === "local_fixture_consent"
+          ? ["controlled-fixture"]
+          : authorizedHostnames
+              .split(/[\n,]/)
+              .map((hostname) => hostname.trim())
+              .filter(Boolean),
         evidence_metadata: {
           type: evidenceType,
           ...(evidenceSha256.trim() ? { sha256: evidenceSha256.trim().toLowerCase() } : {}),
@@ -66,7 +126,11 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
         valid_from: toIso(validFrom),
         valid_until: toIso(validUntil),
       }),
-    onSuccess: async () => {
+      onMutate: () => {
+        setActionError(null);
+        setFieldErrors({});
+      },
+      onSuccess: async () => {
       setReference("");
       setEvidenceReference("");
       setAuthorizedHostnames("");
@@ -77,9 +141,14 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
       setValidFrom("");
       setValidUntil("");
       setActionError(null);
+      setFieldErrors({});
       await refresh();
     },
-    onError: setActionError,
+    onError: (err) => {
+      setActionError(err);
+      const parsed = parseValidationDetails(err);
+      setFieldErrors(parsed.fieldErrors);
+    },
   });
   const reviewMutation = useMutation({
     mutationFn: ({ id, decision }: { id: string; decision: AuthorizationDecision }) =>
@@ -121,15 +190,22 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
           <CardTitle>Authorization Records</CardTitle>
           <p className="mt-1 text-xs text-text-secondary">
             Analysts create authorization records; a different administrator independently reviews
-            them, verifies ownership, and may revoke them. Store evidence identifiers and metadata
-            only—uploads are not enabled.
+            them and may revoke them. Local-fixture consent is restricted to the built-in fixture
+            and does not authorize external hosts. Store evidence identifiers and metadata only;
+            uploads are not enabled.
           </p>
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
         {actionError ? (
           isForbidden(actionError) ? <PermissionDenied message="Your role cannot perform this authorization action." /> :
-            <ErrorState title="Authorization Action Failed" message={actionError instanceof Error ? actionError.message : "Request failed."} />
+            <ErrorState
+              title="Authorization Action Failed"
+              message={
+                parseValidationDetails(actionError).summaryMessage ??
+                (actionError instanceof Error ? actionError.message : "Request failed.")
+              }
+            />
         ) : null}
         {canWrite && (
           <form
@@ -141,56 +217,72 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
           >
             <label className="space-y-1 text-xs text-text-secondary">
               Authorization reference
-              <input className={fieldClass} required maxLength={120} value={reference} onChange={(event) => setReference(event.target.value)} />
+              <input className={fieldClass} required maxLength={120} value={reference} onChange={(event) => { clearFieldError("authorization_reference"); setReference(event.target.value); }} />
+              {fieldErrors.authorization_reference && <p role="alert" className="text-[11px] text-status-danger">{fieldErrors.authorization_reference}</p>}
             </label>
             <label className="space-y-1 text-xs text-text-secondary">
               Evidence reference (identifier only)
-              <input className={fieldClass} required maxLength={120} pattern="[A-Za-z0-9][A-Za-z0-9._:-]{2,119}" value={evidenceReference} onChange={(event) => setEvidenceReference(event.target.value)} />
-            </label>
-            <label className="space-y-1 text-xs text-text-secondary">
-              Authorized hostnames (comma- or newline-separated)
-              <textarea
-                className={`${fieldClass} min-h-16 font-mono`}
-                required
-                value={authorizedHostnames}
-                onChange={(event) => setAuthorizedHostnames(event.target.value)}
-                placeholder="app.example.org"
-              />
+              <input className={fieldClass} required maxLength={120} pattern="[A-Za-z0-9][A-Za-z0-9._:\x2d]{2,119}" value={evidenceReference} onChange={(event) => { clearFieldError("evidence_reference"); setEvidenceReference(event.target.value); }} />
+              {fieldErrors.evidence_reference && <p role="alert" className="text-[11px] text-status-danger">{fieldErrors.evidence_reference}</p>}
             </label>
             <label className="space-y-1 text-xs text-text-secondary">
               Evidence type
-              <Select value={evidenceType} onChange={(event) => setEvidenceType(event.target.value as typeof evidenceType)}>
+              <Select value={evidenceType} onChange={(event) => { clearFieldError("evidence_type"); clearFieldError("authorized_hostnames"); setEvidenceType(event.target.value as typeof evidenceType); }}>
                 <option value="authorization_letter">Authorization letter</option>
                 <option value="domain_control">Domain control</option>
                 <option value="contract">Contract</option>
+                <option value="local_fixture_consent">Built-in local fixture consent</option>
               </Select>
+              {fieldErrors.evidence_type && <p role="alert" className="text-[11px] text-status-danger">{fieldErrors.evidence_type}</p>}
+            </label>
+            <label className="space-y-1 text-xs text-text-secondary">
+              {evidenceType === "local_fixture_consent"
+                ? "Fixed local fixture hostname"
+                : "Authorized hostnames (comma- or newline-separated)"}
+              {evidenceType === "local_fixture_consent" ? (
+                <div className={`${fieldClass} font-mono`}>controlled-fixture</div>
+              ) : (
+                <textarea
+                  className={`${fieldClass} min-h-16 font-mono`}
+                  required
+                  value={authorizedHostnames}
+                  onChange={(event) => { clearFieldError("authorized_hostnames"); setAuthorizedHostnames(event.target.value); }}
+                  placeholder="app.example.org"
+                />
+              )}
+              {fieldErrors.authorized_hostnames && <p role="alert" className="text-[11px] text-status-danger">{fieldErrors.authorized_hostnames}</p>}
             </label>
             <label className="space-y-1 text-xs text-text-secondary sm:col-span-2">
               Evidence SHA-256 (optional)
               <input
                 className={fieldClass}
                 value={evidenceSha256}
-                onChange={(event) => setEvidenceSha256(event.target.value)}
+                onChange={(event) => { clearFieldError("evidence_sha256"); setEvidenceSha256(event.target.value); }}
                 pattern="[A-Fa-f0-9]{64}"
                 maxLength={64}
                 placeholder="64 hexadecimal characters"
               />
+              {fieldErrors.evidence_sha256 && <p role="alert" className="text-[11px] text-status-danger">{fieldErrors.evidence_sha256}</p>}
             </label>
             <label className="space-y-1 text-xs text-text-secondary">
               Authorized party
-              <input className={fieldClass} required maxLength={160} value={party} onChange={(event) => setParty(event.target.value)} />
+              <input className={fieldClass} required maxLength={160} value={party} onChange={(event) => { clearFieldError("authorized_party"); setParty(event.target.value); }} />
+              {fieldErrors.authorized_party && <p role="alert" className="text-[11px] text-status-danger">{fieldErrors.authorized_party}</p>}
             </label>
             <label className="space-y-1 text-xs text-text-secondary sm:col-span-2">
               Purpose
-              <textarea className={`${fieldClass} min-h-16`} required maxLength={1000} value={purpose} onChange={(event) => setPurpose(event.target.value)} />
+              <textarea className={`${fieldClass} min-h-16`} required maxLength={1000} value={purpose} onChange={(event) => { clearFieldError("purpose"); setPurpose(event.target.value); }} />
+              {fieldErrors.purpose && <p role="alert" className="text-[11px] text-status-danger">{fieldErrors.purpose}</p>}
             </label>
             <label className="space-y-1 text-xs text-text-secondary">
               Valid from
-              <input className={fieldClass} type="datetime-local" required value={validFrom} onChange={(event) => setValidFrom(event.target.value)} />
+              <input className={fieldClass} type="datetime-local" required value={validFrom} onChange={(event) => { clearFieldError("valid_from"); setValidFrom(event.target.value); }} />
+              {fieldErrors.valid_from && <p role="alert" className="text-[11px] text-status-danger">{fieldErrors.valid_from}</p>}
             </label>
             <label className="space-y-1 text-xs text-text-secondary">
               Valid until
-              <input className={fieldClass} type="datetime-local" required value={validUntil} onChange={(event) => setValidUntil(event.target.value)} />
+              <input className={fieldClass} type="datetime-local" required value={validUntil} onChange={(event) => { clearFieldError("valid_until"); setValidUntil(event.target.value); }} />
+              {fieldErrors.valid_until && <p role="alert" className="text-[11px] text-status-danger">{fieldErrors.valid_until}</p>}
             </label>
             <div className="sm:col-span-2">
               <Button
@@ -198,7 +290,8 @@ export function AuthorizationRecordsPanel({ assessmentId }: { assessmentId: stri
                 loading={createMutation.isPending}
                 disabled={
                   !reference.trim() || !evidenceReference.trim() || !party.trim() ||
-                  !purpose.trim() || !authorizedHostnames.trim() ||
+                  !purpose.trim() ||
+                  (evidenceType !== "local_fixture_consent" && !authorizedHostnames.trim()) ||
                   (Boolean(evidenceSha256.trim()) && !/^[a-fA-F0-9]{64}$/.test(evidenceSha256.trim()))
                 }
               >
@@ -275,8 +368,9 @@ function AuthorizationCard({
       {isAdmin && pending && (
         <div className="mt-3 space-y-2 border-t border-border pt-3">
           <p className="text-xs text-text-secondary">
-            Approve only after independently verifying ownership; approval marks ownership verified.
-            Reject marks the ownership claim rejected.
+            {record.evidence_metadata?.type === "local_fixture_consent"
+              ? "Approve only after verifying the built-in fixture reference and active scope. This consent does not authorize external hosts."
+              : "Approve only after independently verifying ownership; approval marks ownership verified. Reject marks the ownership claim rejected."}
           </p>
           <label className="block space-y-1 text-xs text-text-secondary">
             Review rationale (minimum 10 characters)

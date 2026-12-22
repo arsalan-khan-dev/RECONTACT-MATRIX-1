@@ -1,4 +1,14 @@
-import type { ApiErrorPayload, AuthConfigRead, HealthResponse, TokenResponse, User } from "../types/api";
+import type {
+  ApiErrorPayload,
+  AuthConfigRead,
+  HealthResponse,
+  WorkspaceCreatePayload,
+  WorkspaceRead,
+  TargetCredentialStatusRead,
+  TargetCredentialWritePayload,
+  TokenResponse,
+  User,
+} from "../types/api";
 import type {
   AuditOutcome,
   PaginatedAuditLogsResponse,
@@ -47,6 +57,7 @@ import type {
   AssessmentRunControlPayload,
   AssessmentRunDetailRead,
   AssessmentRunRead,
+  AssessmentRunStaleRecoveryPayload,
   AssessmentRunSubmitPayload,
   AssessmentRunStatus,
   RunApprovalPayload,
@@ -65,6 +76,7 @@ import type {
   FindingScorePayload,
   FindingScoreRead,
   FindingSourceRead,
+  GeminiAssessmentSummaryRead,
   IntelligenceRunRead,
   PaginatedReviewItemsRead,
   ReviewItemCreatePayload,
@@ -98,6 +110,11 @@ import type {
   OpenApiImportBatchRead,
   PaginatedApiOperationsRead,
   PaginatedAssetsRead,
+  PaginatedProtocolInventoryRead,
+  ProtocolFixtureImportPayload,
+  ProtocolInventoryImportRead,
+  RestAssessmentRead,
+  RestAssessmentFixturePayload,
 } from "../types/syntheticInventory";
 import type {
   SyntheticAssessmentProfile,
@@ -110,24 +127,43 @@ const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") ?? "http://localhost:8000/api/v1";
 
 const TOKEN_STORAGE_KEY = "recontact_access_token";
+const WORKSPACE_STORAGE_KEY = "recontact_active_workspace";
+
+export function getActiveWorkspaceId(): string | null {
+  if (typeof localStorage === "undefined") return null;
+  return localStorage.getItem(WORKSPACE_STORAGE_KEY);
+}
+
+export function setActiveWorkspaceId(workspaceId: string | null): void {
+  if (typeof localStorage === "undefined") return;
+  if (workspaceId) {
+    localStorage.setItem(WORKSPACE_STORAGE_KEY, workspaceId);
+  } else {
+    localStorage.removeItem(WORKSPACE_STORAGE_KEY);
+  }
+}
 
 export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
+  readonly details?: unknown;
 
-  constructor(message: string, status: number, code = "api_error") {
+  constructor(message: string, status: number, code = "api_error", details?: unknown) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
 export function getStoredToken(): string | null {
+  if (typeof sessionStorage === "undefined") return null;
   return sessionStorage.getItem(TOKEN_STORAGE_KEY);
 }
 
 export function setStoredToken(token: string | null): void {
+  if (typeof sessionStorage === "undefined") return;
   if (token) {
     sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
   } else {
@@ -157,6 +193,10 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
+  const workspaceId = getActiveWorkspaceId();
+  if (workspaceId) {
+    headers.set("X-Workspace-ID", workspaceId);
+  }
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
@@ -166,16 +206,18 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!response.ok) {
     let message = `Request failed with status ${response.status}`;
     let code = "http_error";
+    let details: unknown;
     try {
       const data = (await response.json()) as ApiErrorPayload;
       if (data.error?.message) {
         message = data.error.message;
         code = data.error.code;
+        details = data.error.details;
       }
     } catch {
       // Preserve fallback HTTP message if response is non-JSON.
     }
-    throw new ApiClientError(message, response.status, code);
+    throw new ApiClientError(message, response.status, code, details);
   }
 
   if (response.status === 204) {
@@ -200,6 +242,35 @@ export const apiClient = {
     }),
   getMe: () => request<User>("/auth/me"),
   listUsers: () => request<User[]>("/users"),
+  listWorkspaces: () => request<WorkspaceRead[]>("/workspaces"),
+  createWorkspace: (payload: WorkspaceCreatePayload) =>
+    request<WorkspaceRead>("/workspaces", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listWorkspaceMemberships: (workspaceId: string) =>
+    request<Array<{
+      id: string;
+      workspace_id: string;
+      user_id: string;
+      role: "admin" | "analyst" | "viewer";
+      status: "active" | "removed";
+      is_active: boolean;
+      created_at: string;
+      updated_at: string;
+    }>>(`/workspaces/${workspaceId}/memberships`),
+  setWorkspaceMembership: (
+    workspaceId: string,
+    payload: { user_id: string; role: "admin" | "analyst" | "viewer" },
+  ) =>
+    request<Record<string, unknown>>(`/workspaces/${workspaceId}/memberships`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  removeWorkspaceMembership: (workspaceId: string, userId: string) =>
+    request<void>(`/workspaces/${workspaceId}/memberships/${userId}`, {
+      method: "DELETE",
+    }),
 
   // Targets
   listTargets: (params: {
@@ -211,6 +282,16 @@ export const apiClient = {
   } = {}) => request<PaginatedTargetsResponse>(`/targets${buildQuery(params)}`),
 
   getTarget: (targetId: string) => request<TargetDetailRead>(`/targets/${targetId}`),
+
+  getTargetCredentials: (targetId: string) =>
+    request<TargetCredentialStatusRead>(`/targets/${targetId}/credentials`),
+  setTargetCredentials: (targetId: string, payload: TargetCredentialWritePayload) =>
+    request<TargetCredentialStatusRead>(`/targets/${targetId}/credentials`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteTargetCredentials: (targetId: string) =>
+    request<void>(`/targets/${targetId}/credentials`, { method: "DELETE" }),
 
   createTarget: (payload: TargetCreatePayload) =>
     request<TargetRead>("/targets", {
@@ -385,6 +466,11 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  recoverStaleAssessmentRun: (runId: string, payload: AssessmentRunStaleRecoveryPayload) =>
+    request<AssessmentRunRead>(`/runs/${runId}/recover-stale`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   pauseAssessmentRun: (runId: string, payload: AssessmentRunControlPayload) =>
     request<AssessmentRunRead>(`/runs/${runId}/pause`, {
       method: "POST",
@@ -525,6 +611,16 @@ export const apiClient = {
       method: "POST",
       body: JSON.stringify({}),
     }),
+  createGeminiFindingAssistance: (findingId: string) =>
+    request<IntelligenceRunRead>(`/findings/${findingId}/gemini-assistance`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  createGeminiAssessmentSummary: (assessmentId: string) =>
+    request<GeminiAssessmentSummaryRead>(`/assessments/${assessmentId}/gemini-summary`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
 
   getIntelligenceRun: (runId: string) =>
     request<IntelligenceRunRead>(`/intelligence-runs/${runId}`),
@@ -583,6 +679,25 @@ export const apiClient = {
     ),
   getApiOperation: (operationId: string) =>
     request<ApiOperationRead>(`/api-operations/${operationId}`),
+  runRestFixtureAssessment: (payload: {
+    document_format: "json" | "yaml";
+    openapi_document: string;
+    fixture: RestAssessmentFixturePayload;
+    assessment_id?: string | null;
+  }) =>
+    request<RestAssessmentRead>("/rest-api-assessment/fixture", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  importProtocolFixture: (assetId: string, payload: ProtocolFixtureImportPayload) =>
+    request<ProtocolInventoryImportRead>(`/assets/${assetId}/protocol-fixture-imports`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  listProtocolInventory: (targetId: string, assetId: string, params: { limit?: number; offset?: number } = {}) =>
+    request<PaginatedProtocolInventoryRead>(
+      `/targets/${targetId}/assets/${assetId}/protocol-inventory-imports${buildQuery(params)}`,
+    ),
 
   // Phase 5: dashboard, history, comparison, and reports
   getDashboardSummary: (params: DashboardFilters = {}) =>
@@ -623,6 +738,8 @@ export const apiClient = {
     const token = getStoredToken();
     const headers = new Headers({ Accept: "*/*" });
     if (token) headers.set("Authorization", `Bearer ${token}`);
+    const workspaceId = getActiveWorkspaceId();
+    if (workspaceId) headers.set("X-Workspace-ID", workspaceId);
     const response = await fetch(`${API_BASE_URL}/reports/${reportId}/content/${format}`, { headers });
     if (!response.ok) throw new ApiClientError(
       response.status === 410 ? "Report artifact has expired." : "Unable to download report.",

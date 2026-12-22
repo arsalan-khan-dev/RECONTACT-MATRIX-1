@@ -1,6 +1,5 @@
 """Sanitized PDF, HTML, JSON, and Markdown report renderers."""
 
-import html
 import json
 from typing import Protocol
 
@@ -27,7 +26,7 @@ class JsonReportRenderer:
     format = "json"
 
     def render(self, document: ReportDocument) -> bytes:
-        safe = sanitize_mapping(document)
+        safe = sanitize_mapping(document, max_bytes=None)
         return (json.dumps(safe, sort_keys=True, ensure_ascii=False, indent=2) + "\n").encode(
             "utf-8"
         )
@@ -40,7 +39,7 @@ class MarkdownReportRenderer:
         def esc(value: object) -> str:
             return sanitize_string(str(value), max_length=4000).replace("|", "\\|")
 
-        safe = sanitize_mapping(document)
+        safe = sanitize_mapping(document, max_bytes=None)
         assessment = safe.get("assessment", {})
         findings = safe.get("findings", [])
         if not isinstance(assessment, dict):
@@ -97,6 +96,13 @@ class MarkdownReportRenderer:
                 f" | Status: `{esc(finding.get('status', 'unknown'))}`"
             )
             lines.append(f"- Execution mode: `{esc(finding.get('execution_mode', 'unknown'))}`")
+            if finding.get("check_id"):
+                lines.append(
+                    f"- Check: `{esc(finding['check_id'])}` "
+                    f"v{esc(finding.get('check_version', 'unknown'))} "
+                    f"| Affected URL: `{esc(finding.get('affected_url', 'unknown'))}` "
+                    f"| Observed: `{esc(finding.get('observed_at', 'unknown'))}`"
+                )
             if finding.get("cvss_score") is not None:
                 lines.append(
                     f"- CVSS v{esc(finding.get('cvss_version'))}: "
@@ -113,7 +119,7 @@ class HtmlReportRenderer:
     format = "html"
 
     def render(self, document: ReportDocument) -> bytes:
-        safe = sanitize_mapping(document)
+        safe = sanitize_mapping(document, max_bytes=None)
         execution = safe.get("execution", {})
         if not isinstance(execution, dict):
             execution = {}
@@ -152,6 +158,18 @@ class HtmlReportRenderer:
 Severity: {{ finding.severity | e }} |
 Status: {{ finding.status | e }}</p>
 <p>Execution mode: {{ finding.execution_mode | e }}</p>
+{% if finding.check_id %}
+<p>Check: {{ finding.check_id | e }} v{{ finding.check_version | e }} |
+Affected URL: {{ finding.affected_url | e }} |
+Observed: {{ finding.observed_at | e }}</p>
+{% endif %}
+{% if finding.get('cvss_score') is not none %}
+<p>CVSS v{{ finding.cvss_version | e }}: {{ finding.cvss_score | e }} ({{
+finding.cvss_severity | e }})</p>
+{% endif %}
+{% if finding.confidence %}
+<p>Confidence: {{ finding.confidence | e }}</p>
+{% endif %}
 <p>Remediation: {{ finding.remediation_guidance | e }}</p>
 </section>{% endfor %}</body></html>"""
         )
@@ -164,7 +182,7 @@ class PdfReportRenderer:
     def render(self, document: ReportDocument) -> bytes:
         from io import BytesIO
 
-        safe = sanitize_mapping(document)
+        safe = sanitize_mapping(document, max_bytes=None)
         execution = safe.get("execution", {})
         if not isinstance(execution, dict):
             execution = {}
@@ -180,17 +198,24 @@ class PdfReportRenderer:
 
         def line(text: str, size: int = 10) -> None:
             nonlocal y
-            escaped = html.escape(sanitize_string(str(text), max_length=3000))
+            rendered_text = sanitize_string(str(text), max_length=3000)
             canvas.setFont("Helvetica", size)
-            canvas.drawString(40, y, escaped[:110])
-            y -= size + 6
-            if y < 40:
-                canvas.showPage()
-                y = 720
+            for start in range(0, len(rendered_text), 100):
+                canvas.drawString(40, y, rendered_text[start:start + 100])
+                y -= size + 6
+                if y < 40:
+                    canvas.showPage()
+                    y = 720
 
         line(str(safe["title"]), 16)
         line(f"Generated: {safe['generated_at']}")
         line(f"Template: {safe['template_version']}")
+        assessment = safe.get("assessment", {})
+        if isinstance(assessment, dict):
+            if assessment.get("id"):
+                line(f"Assessment ID: {assessment['id']}")
+            if assessment.get("snapshot_id"):
+                line(f"Snapshot ID: {assessment['snapshot_id']}")
         line(str(safe["executive_summary"]))
         line("Execution modes and provenance")
         for mode, count in modes.items():
@@ -212,11 +237,20 @@ class PdfReportRenderer:
                 f"| mode={finding.get('execution_mode', 'unknown')} "
                 f"| severity={finding['severity']} | status={finding['status']}"
             )
+            if finding.get("check_id"):
+                line(
+                    f"Check: {finding['check_id']} "
+                    f"v{finding.get('check_version', 'unknown')} "
+                    f"| affected={finding.get('affected_url', 'unknown')} "
+                    f"| observed={finding.get('observed_at', 'unknown')}"
+                )
             if finding.get("cvss_score") is not None:
                 line(
                     f"CVSS {finding.get('cvss_version')}: "
                     f"{finding['cvss_score']} ({finding.get('cvss_severity')})"
                 )
+            if finding.get("confidence"):
+                line(f"Confidence: {finding['confidence']}")
             line(f"Remediation: {finding['remediation_guidance']}")
         canvas.save()
         return output.getvalue()

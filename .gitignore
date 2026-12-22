@@ -29,9 +29,11 @@ frontend/.vite/
 *.log
 logs/
 tmp/
+storage/db-backups/*.dump
 
 # OS & Editors
 .DS_Store
 Thumbs.db
+~$*.docx
 .vscode/
 .idea/

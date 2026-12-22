@@ -1,0 +1,325 @@
+name: rtm-secondpc
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:?POSTGRES_DB is required}"
+      POSTGRES_USER: "${POSTGRES_USER:?POSTGRES_USER is required}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}"
+    expose:
+      - "5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - recontact_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD is required}"
+    command:
+      [
+        "redis-server",
+        "--save",
+        "60",
+        "1",
+        "--appendonly",
+        "no",
+        "--maxmemory",
+        "256mb",
+        "--maxmemory-policy",
+        "noeviction",
+        "--protected-mode",
+        "yes",
+        "--requirepass",
+        "${REDIS_PASSWORD:?REDIS_PASSWORD is required}",
+      ]
+    expose:
+      - "6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - recontact_internal
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$${REDIS_PASSWORD}\" redis-cli ping | grep -q '^PONG$'"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0"
+      CELERY_BROKER_URL: "redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0"
+      CELERY_RESULT_BACKEND: "redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/1"
+    ports:
+      - "127.0.0.1:8010:8000"
+    volumes:
+      - ../backend/app:/app/app
+      - ../backend/alembic:/app/alembic
+      - ../backend/tests:/app/tests
+      - report_data:/app/storage/reports
+    networks:
+      - recontact_internal
+      - recontact_edge
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  controlled-fixture:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    entrypoint: ["uvicorn"]
+    command:
+      [
+        "app.fixtures.controlled_app:app",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8081",
+      ]
+    networks:
+      - recontact_internal
+      - scanner_fixture_internal
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2)",
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
+
+  zap-local:
+    image: ghcr.io/zaproxy/zaproxy:2.16.1
+    profiles:
+      - local-scanners
+    command:
+      [
+        "zap-baseline.py",
+        "-t",
+        "http://controlled-fixture:8081/web/config",
+        "-j",
+        "-m",
+        "1",
+        "-T",
+        "1",
+        "-I",
+        "-J",
+        "/reports/zap-report.json",
+      ]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /home/zap/.ZAP:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    cpus: 1.0
+    pids_limit: 128
+    volumes:
+      - scanner_reports:/reports
+    networks:
+      - scanner_fixture_internal
+    depends_on:
+      controlled-fixture:
+        condition: service_healthy
+
+  nuclei-local:
+    image: projectdiscovery/nuclei:v3.4.10
+    profiles:
+      - local-scanners
+    command:
+      [
+        "-u",
+        "http://controlled-fixture:8081",
+        "-t",
+        "/templates/fixture-header-check.yaml",
+        "-jsonl",
+        "-silent",
+        "-timeout",
+        "2",
+        "-retries",
+        "0",
+        "-rate-limit",
+        "1",
+        "-concurrency",
+        "1",
+        "-bulk-size",
+        "1",
+        "-disable-redirects",
+        "-no-interactsh",
+        "-duc",
+        "-o",
+        "/reports/nuclei-report.jsonl",
+      ]
+    environment:
+      HOME: /tmp
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 384m
+    cpus: 0.5
+    pids_limit: 64
+    volumes:
+      - ./../backend/app/fixtures/nuclei-local:/templates:ro
+      - scanner_reports:/reports
+    networks:
+      - scanner_fixture_internal
+    depends_on:
+      controlled-fixture:
+        condition: service_healthy
+
+  worker:
+    profiles:
+      - worker
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ../.env
+    environment:
+      REDIS_URL: "redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0"
+      CELERY_BROKER_URL: "redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/0"
+      CELERY_RESULT_BACKEND: "redis://:${REDIS_PASSWORD:?REDIS_PASSWORD is required}@redis:6379/1"
+    command:
+      [
+        "celery",
+        "-A",
+        "app.workers.celery_app:celery_app",
+        "worker",
+        "--loglevel=INFO",
+        "--pool=solo",
+        "--concurrency=2",
+        "--without-gossip",
+        "--without-mingle",
+        "--without-heartbeat",
+      ]
+    stop_grace_period: 45s
+    volumes:
+      - ../backend/app:/app/app
+      - ../backend/alembic:/app/alembic
+    networks:
+      - recontact_internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      controlled-fixture:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import os, sys; from pathlib import Path; import redis; processes = (Path('/proc', pid, 'cmdline').read_bytes() for pid in os.listdir('/proc') if pid.isdigit()); redis.Redis.from_url(os.environ['REDIS_URL'], socket_connect_timeout=2, socket_timeout=2).ping(); sys.exit(0 if any(b'celery' in item and b'worker' in item for item in processes) else 1)",
+        ]
+      interval: 15s
+      timeout: 15s
+      retries: 6
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      VITE_API_BASE_URL: "${VITE_API_BASE_URL:-http://localhost:8000/api/v1}"
+    ports:
+      - "127.0.0.1:5175:5173"
+    volumes:
+      - ../frontend/src:/app/src
+      - ../frontend/index.html:/app/index.html
+      - ../frontend/vite.config.ts:/app/vite.config.ts
+      - ../frontend/tailwind.config.ts:/app/tailwind.config.ts
+    networks:
+      - recontact_edge
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:5173').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+networks:
+  recontact_internal:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.10.0/24
+  scanner_fixture_internal:
+    driver: bridge
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.11.0/24
+  recontact_edge:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.12.0/24
+
+volumes:
+  postgres_data:
+  redis_data:
+  report_data:
+  scanner_reports:

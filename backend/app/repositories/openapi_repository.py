@@ -16,22 +16,44 @@ class OpenApiRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def get_import_batch(self, batch_id: UUID) -> OpenApiImportBatch | None:
-        return self.db.get(OpenApiImportBatch, batch_id)
+    def get_import_batch(
+        self, batch_id: UUID, workspace_id: UUID | None = None
+    ) -> OpenApiImportBatch | None:
+        if workspace_id is None:
+            return None
+        return self.db.scalar(
+            select(OpenApiImportBatch).where(
+                OpenApiImportBatch.id == batch_id,
+                OpenApiImportBatch.workspace_id == workspace_id,
+            )
+        )
 
-    def get_operation_by_id(self, operation_id: UUID) -> ApiOperation | None:
-        return self.db.get(ApiOperation, operation_id)
+    def get_operation_by_id(
+        self, operation_id: UUID, workspace_id: UUID | None = None
+    ) -> ApiOperation | None:
+        if workspace_id is None:
+            return None
+        return self.db.scalar(
+            select(ApiOperation).where(
+                ApiOperation.id == operation_id,
+                ApiOperation.workspace_id == workspace_id,
+            )
+        )
 
     def get_operation(
         self,
         *,
         asset_id: UUID,
+        workspace_id: UUID | None = None,
         method: ApiOperationMethod,
         path: str,
     ) -> ApiOperation | None:
+        if workspace_id is None:
+            return None
         return self.db.scalar(
             select(ApiOperation).where(
                 ApiOperation.asset_id == asset_id,
+                ApiOperation.workspace_id == workspace_id,
                 ApiOperation.method == method,
                 ApiOperation.path == path,
             )
@@ -41,11 +63,17 @@ class OpenApiRepository:
         self,
         asset_id: UUID,
         *,
+        workspace_id: UUID | None = None,
         method: ApiOperationMethod | None,
         limit: int,
         offset: int,
     ) -> tuple[list[ApiOperation], int]:
-        filters = [ApiOperation.asset_id == asset_id]
+        if workspace_id is None:
+            return [], 0
+        filters = [
+            ApiOperation.asset_id == asset_id,
+            ApiOperation.workspace_id == workspace_id,
+        ]
         if method is not None:
             filters.append(ApiOperation.method == method)
         total = int(

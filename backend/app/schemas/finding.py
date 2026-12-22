@@ -139,6 +139,10 @@ class FindingRead(BaseModel):
     source_profile_id: str | None = None
     source_fixture_id: str | None = None
     source_fixture_version: str | None = None
+    check_id: str | None = None
+    check_version: str | None = None
+    affected_url: str | None = None
+    observed_at: datetime | None = None
     affected_component: str
     description: str
     remediation_guidance: str

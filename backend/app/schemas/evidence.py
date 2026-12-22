@@ -109,6 +109,10 @@ class EvidenceRead(BaseModel):
     provenance: str
     origin: str = "synthetic_fixture"
     execution_mode: str = "synthetic"
+    check_id: str | None = None
+    check_version: str | None = None
+    affected_url: str | None = None
+    observed_at: datetime | None = None
     integrity_hash: str | None
     created_by: UUID
     created_at: datetime

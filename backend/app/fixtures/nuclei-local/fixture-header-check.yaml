@@ -1,0 +1,18 @@
+id: local-fixture-header-check
+
+info:
+  name: Missing X-Content-Type-Options on local fixture
+  author: recontact-matrix
+  severity: info
+  description: Checks one fixed response header on the controlled local fixture.
+
+http:
+  - method: GET
+    path:
+      - "{{BaseURL}}/web/config"
+    matchers:
+      - type: word
+        part: header
+        words:
+          - "X-Content-Type-Options"
+        negative: true

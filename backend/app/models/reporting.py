@@ -13,6 +13,12 @@ from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 class ReportRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "report_records"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         CheckConstraint(
             "report_type IN ('technical', 'executive', 'remediation', 'full')",
@@ -58,6 +64,12 @@ class ReportRecord(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class ReportArtifact(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "report_artifacts"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         CheckConstraint("byte_size >= 0", name="report_artifact_size_positive"),
         CheckConstraint("length(sha256) = 64", name="report_artifact_hash_length"),

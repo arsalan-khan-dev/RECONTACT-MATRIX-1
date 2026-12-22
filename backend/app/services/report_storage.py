@@ -15,11 +15,22 @@ class ReportArtifactStore:
         self.root = Path(configured).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
 
-    def save(self, report_id: UUID, data: bytes, _mime_type: str) -> str:
+    def save(
+        self,
+        report_id: UUID,
+        data: bytes,
+        _mime_type: str,
+        workspace_id: UUID | None = None,
+    ) -> str:
+        if workspace_id is None:
+            raise ValueError("Report artifact workspace context is required.")
         if len(data) > 100 * 1024 * 1024:
             raise ValueError("Report artifact exceeds the 100 MiB storage limit.")
-        report_dir = (self.root / str(report_id)).resolve()
-        if report_dir.parent != self.root:
+        report_dir = (self.root / str(workspace_id) / str(report_id)).resolve()
+        workspace_dir = (self.root / str(workspace_id)).resolve()
+        if workspace_dir.parent != self.root:
+            raise ValueError("Invalid workspace storage key.")
+        if report_dir.parent != workspace_dir:
             raise ValueError("Invalid report storage key.")
         report_dir.mkdir(parents=True, exist_ok=True)
         path = report_dir / "report.bin"
@@ -40,7 +51,7 @@ class ReportArtifactStore:
 
     def load(self, storage_key: str) -> bytes:
         parts = Path(storage_key).parts
-        if len(parts) != 2:
+        if len(parts) != 3:
             raise NotFoundError("Report artifact not found.")
         path = (self.root / storage_key).resolve()
         if path == self.root or self.root not in path.parents or not path.is_file():
@@ -56,9 +67,14 @@ class ReportArtifactStore:
             return
         if path.is_file():
             path.unlink()
-        parent = path.parent
-        if parent != self.root:
+        report_dir = path.parent
+        workspace_dir = report_dir.parent
+        for directory in (report_dir, workspace_dir):
+            if directory == self.root:
+                continue
+            if self.root not in directory.parents and directory != self.root:
+                continue
             try:
-                parent.rmdir()
+                directory.rmdir()
             except OSError:
                 pass

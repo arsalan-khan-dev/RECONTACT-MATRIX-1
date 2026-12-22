@@ -18,22 +18,52 @@ class AssessmentRunRepository:
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    def get_by_id(self, run_id: UUID) -> AssessmentRun | None:
-        return self.db.get(AssessmentRun, run_id)
-
-    def get_by_id_for_update(self, run_id: UUID) -> AssessmentRun | None:
-        stmt = select(AssessmentRun).where(AssessmentRun.id == run_id).with_for_update()
-        return self.db.scalar(stmt)
-
-    def get_by_idempotency_key(self, idempotency_key: str) -> AssessmentRun | None:
+    def get_by_id(
+        self,
+        run_id: UUID,
+        workspace_id: UUID | None = None,
+    ) -> AssessmentRun | None:
+        if workspace_id is None:
+            return None
         stmt = select(AssessmentRun).where(
-            AssessmentRun.idempotency_key == idempotency_key
+            AssessmentRun.id == run_id,
+            AssessmentRun.workspace_id == workspace_id,
         )
         return self.db.scalar(stmt)
 
-    def get_max_run_number(self, assessment_id: UUID) -> int:
+    def get_by_id_for_update(
+        self,
+        run_id: UUID,
+        workspace_id: UUID | None = None,
+    ) -> AssessmentRun | None:
+        if workspace_id is None:
+            return None
+        filters = [
+            AssessmentRun.id == run_id,
+            AssessmentRun.workspace_id == workspace_id,
+        ]
+        stmt = select(AssessmentRun).where(*filters).with_for_update()
+        return self.db.scalar(stmt)
+
+    def get_by_idempotency_key(
+        self, idempotency_key: str, workspace_id: UUID | None = None
+    ) -> AssessmentRun | None:
+        if workspace_id is None:
+            return None
+        stmt = select(AssessmentRun).where(
+            AssessmentRun.idempotency_key == idempotency_key,
+            AssessmentRun.workspace_id == workspace_id,
+        )
+        return self.db.scalar(stmt)
+
+    def get_max_run_number(
+        self, assessment_id: UUID, workspace_id: UUID | None = None
+    ) -> int:
+        if workspace_id is None:
+            return 0
         stmt = select(func.coalesce(func.max(AssessmentRun.run_number), 0)).where(
-            AssessmentRun.assessment_id == assessment_id
+            AssessmentRun.assessment_id == assessment_id,
+            AssessmentRun.workspace_id == workspace_id,
         )
         return int(self.db.scalar(stmt) or 0)
 
@@ -43,10 +73,14 @@ class AssessmentRunRepository:
         assessment_id: UUID | None = None,
         target_id: UUID | None = None,
         status: AssessmentRunStatus | None = None,
+        workspace_id: UUID | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[AssessmentRun], int]:
+        if workspace_id is None:
+            return [], 0
         filters = []
+        filters.append(AssessmentRun.workspace_id == workspace_id)
         if assessment_id is not None:
             filters.append(AssessmentRun.assessment_id == assessment_id)
         if status is not None:
@@ -77,6 +111,7 @@ class AssessmentRunRepository:
     def create(
         self,
         *,
+        workspace_id: UUID,
         assessment_id: UUID,
         run_number: int,
         created_by: UUID,
@@ -88,6 +123,7 @@ class AssessmentRunRepository:
         execution_mode: str,
         adapter_id: str,
         local_fixture_id: str | None,
+        selected_modules: list[str] | None = None,
         profile_id: str,
         profile_version: str,
         synthetic_fixture_id: str,
@@ -97,6 +133,7 @@ class AssessmentRunRepository:
         requested_at,
     ) -> AssessmentRun:
         run = AssessmentRun(
+            workspace_id=workspace_id,
             assessment_id=assessment_id,
             run_number=run_number,
             status=AssessmentRunStatus.DRAFT,
@@ -110,6 +147,7 @@ class AssessmentRunRepository:
             execution_mode=execution_mode,
             adapter_id=adapter_id,
             local_fixture_id=local_fixture_id,
+            selected_modules=selected_modules,
             profile_id=profile_id,
             profile_version=profile_version,
             synthetic_fixture_id=synthetic_fixture_id,
@@ -142,6 +180,7 @@ class AssessmentRunRepository:
         created_at,
     ) -> RunEvent:
         event = RunEvent(
+            workspace_id=run.workspace_id,
             run_id=run.id,
             sequence_no=sequence_no,
             event_type=event_type,
@@ -205,6 +244,7 @@ class AssessmentRunRepository:
         decision_number: int = 1,
     ) -> RunApproval:
         approval = RunApproval(
+            workspace_id=run.workspace_id,
             run_id=run.id,
             decision_number=decision_number,
             decision=decision,

@@ -6,6 +6,8 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/Card";
 import { ConfirmModal } from "../../components/ui/ConfirmModal";
+import { FormField, Input } from "../../components/ui/FormField";
+import { Select } from "../../components/ui/Select";
 import { ErrorState, LoadingSpinner } from "../../components/ui/States";
 import { ApiClientError, apiClient } from "../../lib/apiClient";
 import {
@@ -24,10 +26,15 @@ export function TargetDetailPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const canMutate = user?.role === "admin" || user?.role === "analyst";
+  const canManageCredentials = user?.role === "admin";
 
   const [editOpen, setEditOpen] = useState(false);
   const [lifecycleAction, setLifecycleAction] = useState<"activate" | "deactivate" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [credentialAuthType, setCredentialAuthType] = useState<"basic" | "bearer" | "api_key">("bearer");
+  const [credentialUsername, setCredentialUsername] = useState("");
+  const [credentialSecret, setCredentialSecret] = useState("");
+  const [credentialHeader, setCredentialHeader] = useState("");
 
   const targetQuery = useQuery({
     queryKey: ["target", id],
@@ -39,6 +46,12 @@ export function TargetDetailPage() {
     queryKey: ["scope-policies", id],
     queryFn: () => apiClient.listScopePolicies(id!),
     enabled: Boolean(id) && targetQuery.isSuccess,
+  });
+
+  const credentialsQuery = useQuery({
+    queryKey: ["target-credentials", id],
+    queryFn: () => apiClient.getTargetCredentials(id!),
+    enabled: Boolean(id) && canManageCredentials,
   });
 
   const invalidate = () => {
@@ -62,6 +75,29 @@ export function TargetDetailPage() {
     onError: (err) => {
       setLifecycleAction(null);
       setActionError(err instanceof ApiClientError ? err.message : "Lifecycle update failed.");
+    },
+  });
+
+  const credentialMutation = useMutation({
+    mutationFn: () =>
+      apiClient.setTargetCredentials(id!, {
+        auth_type: credentialAuthType,
+        username: credentialAuthType === "basic" ? credentialUsername : null,
+        secret: credentialSecret,
+        header_name: credentialAuthType === "api_key" ? credentialHeader : null,
+      }),
+    onSuccess: () => {
+      setCredentialSecret("");
+      setCredentialUsername("");
+      setCredentialHeader("");
+      queryClient.invalidateQueries({ queryKey: ["target-credentials", id] });
+    },
+  });
+
+  const credentialDeleteMutation = useMutation({
+    mutationFn: () => apiClient.deleteTargetCredentials(id!),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["target-credentials", id] });
     },
   });
 
@@ -239,6 +275,77 @@ export function TargetDetailPage() {
         </Card>
       </div>
 
+      {canManageCredentials && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Authorized Test Credentials</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {credentialsQuery.isLoading ? (
+              <LoadingSpinner label="Checking credential status..." />
+            ) : credentialsQuery.isError ? (
+              <ErrorState
+                title="Credential status unavailable"
+                message={credentialsQuery.error instanceof Error ? credentialsQuery.error.message : "Unable to load credential status."}
+                onRetry={() => credentialsQuery.refetch()}
+              />
+            ) : (
+              <p className="text-xs text-text-secondary">
+                Status: {credentialsQuery.data?.configured ? `Configured (${credentialsQuery.data.auth_type})` : "Not configured"}
+              </p>
+            )}
+            <div className="grid gap-3 md:grid-cols-3">
+              <FormField id="credential-auth-type" label="Authentication type">
+                <Select
+                  id="credential-auth-type"
+                  value={credentialAuthType}
+                  onChange={(event) => setCredentialAuthType(event.target.value as "basic" | "bearer" | "api_key")}
+                >
+                  <option value="bearer">Bearer</option>
+                  <option value="basic">Basic</option>
+                  <option value="api_key">API key</option>
+                </Select>
+              </FormField>
+              {credentialAuthType === "basic" && (
+                <FormField id="credential-username" label="Username">
+                  <Input id="credential-username" value={credentialUsername} onChange={(event) => setCredentialUsername(event.target.value)} />
+                </FormField>
+              )}
+              {credentialAuthType === "api_key" && (
+                <FormField id="credential-header" label="Header name">
+                  <Input id="credential-header" value={credentialHeader} onChange={(event) => setCredentialHeader(event.target.value)} placeholder="X-API-Key" />
+                </FormField>
+              )}
+              <FormField id="credential-secret" label="Secret">
+                <Input id="credential-secret" type="password" mono value={credentialSecret} onChange={(event) => setCredentialSecret(event.target.value)} autoComplete="off" />
+              </FormField>
+            </div>
+            {credentialMutation.isError && (
+              <ErrorState title="Credential update failed" message={credentialMutation.error instanceof Error ? credentialMutation.error.message : "Unable to update credentials."} />
+            )}
+            <div className="flex gap-2">
+              <Button
+                size="sm"
+                disabled={credentialMutation.isPending || credentialSecret.length === 0 || (credentialAuthType === "basic" && !credentialUsername) || (credentialAuthType === "api_key" && !credentialHeader)}
+                onClick={() => credentialMutation.mutate()}
+              >
+                {credentialMutation.isPending ? "Saving..." : "Save credentials"}
+              </Button>
+              {credentialsQuery.data?.configured && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={credentialDeleteMutation.isPending}
+                  onClick={() => credentialDeleteMutation.mutate()}
+                >
+                  {credentialDeleteMutation.isPending ? "Removing..." : "Remove credentials"}
+                </Button>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       <ScopePolicySection
         targetId={target.id}
         targetStatus={target.status}
@@ -254,6 +361,58 @@ export function TargetDetailPage() {
         }
         onRetry={() => policiesQuery.refetch()}
       />
+
+      <div data-testid="execution-modes-info">
+        <Card>
+        <CardHeader>
+          <CardTitle>Execution Modes &amp; Authorized Live Assessment</CardTitle>
+          <Link
+            to="/assessments"
+            className="text-xs font-medium text-brand hover:underline"
+          >
+            Go to Assessments →
+          </Link>
+        </CardHeader>
+        <CardContent className="space-y-3 text-xs text-text-secondary">
+          <p>
+            Actual authorized HTTP and API assessment is available through{" "}
+            <Link to="/assessments" className="font-medium text-text-primary underline">
+              Assessments
+            </Link>{" "}
+            using the <span className="font-mono text-text-primary">authorized_live</span> execution
+            mode.
+          </p>
+          <div className="grid gap-3 md:grid-cols-3">
+            <div className="rounded border border-border bg-surface/60 p-3 space-y-1">
+              <p className="font-medium text-text-primary">Simulation (Simulator below)</p>
+              <p>
+                Evaluates URL and method rules against stored scope policy metadata only. Zero
+                network requests.
+              </p>
+            </div>
+            <div className="rounded border border-border bg-surface/60 p-3 space-y-1">
+              <p className="font-medium text-text-primary">Synthetic (synthetic)</p>
+              <p>
+                Offline fixture-only assessment runs for workflow and reporting verification. Zero
+                target network requests.
+              </p>
+            </div>
+            <div className="rounded border border-border bg-surface/60 p-3 space-y-1">
+              <p className="font-medium text-text-primary">Authorized Live (authorized_live)</p>
+              <p>
+                Bounded live HTTP/HTTPS web &amp; API assessment (GET/HEAD/OPTIONS, redirect
+                rejection, rate-limited, scope-enforced).
+              </p>
+            </div>
+          </div>
+          <p className="rounded border border-border bg-surface px-3 py-2">
+            <span className="font-medium text-text-primary">Prerequisites for authorized_live:</span>{" "}
+            an active target, an approved &amp; active scope policy, and a verified assessment
+            authorization record.
+          </p>
+        </CardContent>
+        </Card>
+      </div>
 
       <ScopeSimulatorCard targetId={target.id} baseUrl={target.base_url} />
 

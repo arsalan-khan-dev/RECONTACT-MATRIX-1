@@ -62,9 +62,19 @@ class AssessmentRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """A separate, exact-plan governance lifecycle for an assessment run."""
 
     __tablename__ = "assessment_runs"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         UniqueConstraint("assessment_id", "run_number", name="uq_assessment_runs_number"),
-        UniqueConstraint("idempotency_key", name="uq_assessment_runs_idempotency_key"),
+        UniqueConstraint(
+            "workspace_id",
+            "idempotency_key",
+            name="uq_assessment_runs_workspace_idempotency_key",
+        ),
         CheckConstraint("run_number >= 1", name="assessment_run_number_positive"),
         CheckConstraint("revision >= 1", name="assessment_run_revision_positive"),
         CheckConstraint("current_attempt >= 0", name="assessment_run_attempt_nonnegative"),
@@ -75,13 +85,15 @@ class AssessmentRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         ),
         CheckConstraint(
             "execution_mode IN ('synthetic', 'controlled_local', 'authorized_architecture', "
-            "'authorized_config')",
+            "'authorized_config', 'authorized_live')",
             name="assessment_run_execution_mode_allowed",
         ),
         CheckConstraint(
-            "(execution_mode = 'authorized_config' AND target_hostname IS NOT NULL "
+            "(execution_mode IN ('authorized_config', 'authorized_live') "
+            "AND target_hostname IS NOT NULL "
             "AND length(target_hostname) BETWEEN 1 AND 253) OR "
-            "(execution_mode != 'authorized_config' AND target_hostname IS NULL)",
+            "(execution_mode NOT IN ('authorized_config', 'authorized_live') "
+            "AND target_hostname IS NULL)",
             name="assessment_run_target_hostname_mode",
         ),
         CheckConstraint(
@@ -152,6 +164,7 @@ class AssessmentRun(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         server_default="synthetic.fixture.v1",
     )
     local_fixture_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    selected_modules: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     profile_id: Mapped[str] = mapped_column(String(64), nullable=False)
     profile_version: Mapped[str] = mapped_column(String(32), nullable=False)
     synthetic_fixture_id: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -213,13 +226,19 @@ class RunApproval(UUIDPrimaryKeyMixin, Base):
     """Immutable run-plan approval or rejection decision history."""
 
     __tablename__ = "run_approvals"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         UniqueConstraint("run_id", "decision_number", name="uq_run_approvals_decision_number"),
         CheckConstraint("decision_number >= 1", name="run_approval_decision_number_positive"),
         CheckConstraint("length(plan_hash) = 64", name="run_approval_plan_hash_length"),
         CheckConstraint(
             "execution_mode IN ('synthetic', 'controlled_local', 'authorized_architecture', "
-            "'authorized_config')",
+            "'authorized_config', 'authorized_live')",
             name="run_approval_execution_mode_allowed",
         ),
     )
@@ -295,6 +314,12 @@ class RunEvent(UUIDPrimaryKeyMixin, Base):
     """Append-only ordered lifecycle and control event history."""
 
     __tablename__ = "run_events"
+    workspace_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
     __table_args__ = (
         UniqueConstraint("run_id", "sequence_no", name="uq_run_events_sequence"),
         CheckConstraint("sequence_no >= 1", name="run_event_sequence_positive"),

@@ -2,8 +2,9 @@
 
 from collections.abc import Callable
 from typing import Annotated
+from uuid import UUID
 
-from fastapi import Depends, Request
+from fastapi import Depends, Header, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
@@ -12,6 +13,8 @@ from app.core.exceptions import AuthenticationError, AuthorizationError
 from app.db.session import get_db
 from app.models.audit_log import AuditOutcome
 from app.models.user import User, UserRole
+from app.models.workspace import Workspace, WorkspaceStatus
+from app.repositories.workspace_repository import WorkspaceRepository
 from app.services.audit_service import AuditService
 from app.services.auth_service import AuthService
 
@@ -42,6 +45,81 @@ def get_current_user(
     return auth_service.resolve_user_from_token(credentials.credentials)
 
 
+class ActiveWorkspaceContext:
+    def __init__(self, workspace: Workspace, membership_role: UserRole) -> None:
+        self.workspace = workspace
+        self.workspace_id = workspace.id
+        self.membership_role = membership_role
+
+
+def get_active_workspace(
+    request: Request,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    x_workspace_id: Annotated[str | None, Header(alias="X-Workspace-ID")] = None,
+) -> ActiveWorkspaceContext:
+    """Resolve and authorize the active workspace independently for every request."""
+    if not x_workspace_id:
+        raise AuthorizationError("X-Workspace-ID is required.")
+    try:
+        workspace_id = UUID(x_workspace_id)
+    except ValueError as exc:
+        raise AuthorizationError("Invalid workspace identifier.") from exc
+
+    workspace = db.get(Workspace, workspace_id)
+    if workspace is None or workspace.status != WorkspaceStatus.ACTIVE:
+        raise AuthorizationError("Workspace is unavailable.")
+
+    membership = WorkspaceRepository(db).get_membership(
+        workspace_id=workspace_id,
+        user_id=current_user.id,
+    )
+    if membership is None:
+        raise AuthorizationError("You are not an active member of this workspace.")
+    return ActiveWorkspaceContext(workspace=workspace, membership_role=membership.role)
+
+
+def get_workspace_audit_service(
+    db: Annotated[Session, Depends(get_db)],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
+) -> AuditService:
+    """Construct an audit service whose records belong to the authorized workspace."""
+    return AuditService(db=db, workspace_id=workspace.workspace_id)
+
+
+def require_workspace_roles(
+    *allowed_roles: UserRole,
+) -> Callable[[Request, User, ActiveWorkspaceContext, AuditService], User]:
+    """Require a workspace membership role; platform role alone is insufficient."""
+
+    def _guard(
+        request: Request,
+        current_user: Annotated[User, Depends(get_current_user)],
+        workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
+        audit_service: Annotated[AuditService, Depends(get_workspace_audit_service)],
+    ) -> User:
+        if workspace.membership_role not in allowed_roles:
+            audit_service.record_event(
+                event_type="auth.workspace_access_denied",
+                resource_type="workspace",
+                resource_id=str(workspace.workspace_id),
+                action=request.method,
+                outcome=AuditOutcome.DENIED,
+                actor=current_user,
+                workspace_id=workspace.workspace_id,
+                metadata={
+                    "workspace_id": str(workspace.workspace_id),
+                    "required_roles": [role.value for role in allowed_roles],
+                    "actual_role": workspace.membership_role.value,
+                },
+                strict=True,
+            )
+            raise AuthorizationError("You do not have permission in this workspace.")
+        return current_user
+
+    return _guard
+
+
 def require_roles(*allowed_roles: UserRole) -> Callable[[Request, User, AuditService], User]:
     """Dependency factory enforcing role-based authorization with denial auditing."""
 
@@ -63,6 +141,7 @@ def require_roles(*allowed_roles: UserRole) -> Callable[[Request, User, AuditSer
                     "required_roles": [role.value for role in allowed_roles],
                     "actual_role": current_user.role.value,
                 },
+                strict=True,
             )
             raise AuthorizationError("You do not have permission to perform this action.")
         return current_user

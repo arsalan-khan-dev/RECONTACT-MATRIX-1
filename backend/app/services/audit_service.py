@@ -20,9 +20,10 @@ logger = get_logger(__name__)
 class AuditService:
     """Records sanitized, correlation-linked audit events without mutation support."""
 
-    def __init__(self, db: Session) -> None:
+    def __init__(self, db: Session, workspace_id: UUID | None = None) -> None:
         self.db = db
         self.repo = AuditLogRepository(db)
+        self.workspace_id = workspace_id
 
     def record_event(
         self,
@@ -34,6 +35,7 @@ class AuditService:
         actor: User | None = None,
         actor_id: UUID | None = None,
         actor_email: str | None = None,
+        workspace_id: UUID | None = None,
         resource_id: str | None = None,
         correlation_id: str | None = None,
         metadata: dict[str, Any] | None = None,
@@ -48,6 +50,7 @@ class AuditService:
         """
         resolved_actor_id = actor.id if actor is not None else actor_id
         resolved_actor_email = actor.email if actor is not None else actor_email
+        resolved_workspace_id = workspace_id or self.workspace_id
         resolved_corr_id = (
             normalize_or_generate_correlation_id(correlation_id)
             if correlation_id is not None
@@ -58,6 +61,7 @@ class AuditService:
         try:
             if deduplicate:
                 existing = self.repo.find_matching_in_correlation(
+                    workspace_id=resolved_workspace_id,
                     correlation_id=resolved_corr_id,
                     event_type=event_type,
                     resource_type=resource_type,
@@ -69,6 +73,7 @@ class AuditService:
                     return existing
 
             return self.repo.create(
+                workspace_id=resolved_workspace_id,
                 actor_id=resolved_actor_id,
                 actor_email=resolved_actor_email[:255] if resolved_actor_email else None,
                 event_type=event_type[:80],

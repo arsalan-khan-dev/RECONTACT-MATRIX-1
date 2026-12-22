@@ -55,6 +55,7 @@ class AuthService:
                 outcome=AuditOutcome.DENIED,
                 actor_email=payload.email,
                 metadata={"reason": "production_environment"},
+                strict=True,
             )
             raise AuthorizationError("User self-registration is disabled in production.")
         if not self.settings.ALLOW_DEV_REGISTRATION:
@@ -65,6 +66,7 @@ class AuthService:
                 outcome=AuditOutcome.DENIED,
                 actor_email=payload.email,
                 metadata={"reason": "dev_registration_disabled"},
+                strict=True,
             )
             raise AuthorizationError("User self-registration is disabled in this environment.")
 
@@ -77,6 +79,7 @@ class AuthService:
                 outcome=AuditOutcome.FAILURE,
                 actor_email=payload.email,
                 metadata={"reason": "duplicate_email"},
+                strict=True,
             )
             raise ConflictError("An account with this email already exists.")
 
@@ -161,6 +164,7 @@ class AuthService:
                 outcome=AuditOutcome.FAILURE,
                 actor_email=payload.email,
                 metadata={"reason": "invalid_credentials"},
+                strict=True,
             )
             logger.warning("login_failed", email=payload.email)
             raise AuthenticationError("Invalid email or password.")
@@ -174,6 +178,7 @@ class AuthService:
                 outcome=AuditOutcome.FAILURE,
                 actor=user,
                 metadata={"reason": "inactive_account"},
+                strict=True,
             )
             logger.warning("login_inactive_user", user_id=str(user.id))
             raise AuthenticationError("Account is disabled.")
@@ -182,6 +187,7 @@ class AuthService:
         token, expires_in = create_access_token(
             subject=user.id,
             role=user.role.value,
+            auth_version=user.auth_version,
             settings=self.settings,
         )
         self.audit.record_event(
@@ -213,6 +219,7 @@ class AuthService:
                 outcome=AuditOutcome.FAILURE,
                 metadata={"reason": "invalid_or_expired_token"},
                 deduplicate=True,
+                strict=True,
             )
             raise
 
@@ -226,6 +233,7 @@ class AuthService:
                 outcome=AuditOutcome.FAILURE,
                 metadata={"reason": "invalid_subject_claim"},
                 deduplicate=True,
+                strict=True,
             )
             raise AuthenticationError("Invalid authentication subject.") from exc
 
@@ -239,6 +247,19 @@ class AuthService:
                 outcome=AuditOutcome.FAILURE,
                 metadata={"reason": "user_missing_or_inactive"},
                 deduplicate=True,
+                strict=True,
             )
             raise AuthenticationError("Authenticated user no longer exists or is inactive.")
+        if int(claims.get("auth_version", 0)) != user.auth_version:
+            self.audit.record_event(
+                event_type="auth.token.rejected",
+                resource_type="auth",
+                resource_id=str(user.id),
+                action="verify_token",
+                outcome=AuditOutcome.FAILURE,
+                metadata={"reason": "auth_version_mismatch"},
+                deduplicate=True,
+                strict=True,
+            )
+            raise AuthenticationError("This authentication session is no longer valid.")
         return user

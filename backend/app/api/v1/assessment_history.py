@@ -7,7 +7,12 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_audit_service, require_roles
+from app.api.deps import (
+    ActiveWorkspaceContext,
+    get_active_workspace,
+    get_workspace_audit_service,
+    require_workspace_roles,
+)
 from app.db.session import get_db
 from app.models.assessment import Assessment, AssessmentStatus
 from app.models.assessment_history import (
@@ -34,14 +39,16 @@ _READ_ROLES = (UserRole.ADMIN, UserRole.ANALYST, UserRole.VIEWER)
 
 def _comparison_service(
     db: Annotated[Session, Depends(get_db)],
-    audit_service: Annotated[AuditService, Depends(get_audit_service)],
+    audit_service: Annotated[AuditService, Depends(get_workspace_audit_service)],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
 ) -> ComparisonService:
-    return ComparisonService(db, audit_service)
+    return ComparisonService(db, audit_service, workspace_id=workspace.workspace_id)
 
 
 @router.get("/assessments/history", response_model=PaginatedAssessmentHistory)
 def assessment_history(
-    _actor: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _actor: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
     db: Annotated[Session, Depends(get_db)],
     status_filter: Annotated[AssessmentStatus | None, Query(alias="status")] = None,
     target_id: Annotated[UUID | None, Query()] = None,
@@ -49,7 +56,7 @@ def assessment_history(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> PaginatedAssessmentHistory:
-    filters = []
+    filters = [Assessment.workspace_id == workspace.workspace_id]
     if status_filter:
         filters.append(Assessment.status == status_filter)
     if target_id:
@@ -97,7 +104,7 @@ def assessment_history(
 @router.get("/assessments/{assessment_id}/snapshots", response_model=list[AssessmentSnapshotRead])
 def list_assessment_snapshots(
     assessment_id: UUID,
-    _actor: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _actor: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[ComparisonService, Depends(_comparison_service)],
 ) -> list[AssessmentSnapshotRead]:
     return [
@@ -108,10 +115,16 @@ def list_assessment_snapshots(
 @router.get("/assessment-snapshots/{snapshot_id}", response_model=AssessmentSnapshotDetailRead)
 def get_assessment_snapshot(
     snapshot_id: UUID,
-    _actor: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _actor: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
     db: Annotated[Session, Depends(get_db)],
 ) -> AssessmentSnapshotDetailRead:
-    snapshot = db.get(AssessmentSnapshot, snapshot_id)
+    snapshot = db.scalar(
+        select(AssessmentSnapshot).where(
+            AssessmentSnapshot.id == snapshot_id,
+            AssessmentSnapshot.workspace_id == workspace.workspace_id,
+        )
+    )
     if snapshot is None:
         from app.core.exceptions import NotFoundError
 
@@ -119,7 +132,10 @@ def get_assessment_snapshot(
     findings = list(
         db.scalars(
             select(AssessmentFindingSnapshot)
-            .where(AssessmentFindingSnapshot.assessment_snapshot_id == snapshot_id)
+            .where(
+                AssessmentFindingSnapshot.assessment_snapshot_id == snapshot_id,
+                AssessmentFindingSnapshot.workspace_id == workspace.workspace_id,
+            )
             .order_by(AssessmentFindingSnapshot.fingerprint)
         ).all()
     )
@@ -139,12 +155,14 @@ def get_assessment_snapshot(
                 risk_priority=row.risk_priority,
                 risk_score=row.risk_score,
                 origin=row.origin,
+                execution_mode=row.execution_mode,
                 cvss_vector=row.cvss_vector,
                 cvss_score=row.cvss_score,
                 cvss_severity=row.cvss_severity,
                 cvss_version=row.cvss_version,
                 confidence=row.confidence,
                 confidence_basis=row.confidence_basis,
+                remediation_guidance=row.remediation_guidance,
                 captured_at=row.captured_at,
             )
             for row in findings
@@ -155,10 +173,16 @@ def get_assessment_snapshot(
 @router.get("/assessments/{assessment_id}/history")
 def assessment_history_detail(
     assessment_id: UUID,
-    _actor: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _actor: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
     db: Annotated[Session, Depends(get_db)],
 ) -> dict[str, object]:
-    assessment = db.get(Assessment, assessment_id)
+    assessment = db.scalar(
+        select(Assessment).where(
+            Assessment.id == assessment_id,
+            Assessment.workspace_id == workspace.workspace_id,
+        )
+    )
     if assessment is None:
         from app.core.exceptions import NotFoundError
 
@@ -166,7 +190,10 @@ def assessment_history_detail(
     snapshots = list(
         db.scalars(
             select(AssessmentSnapshot)
-            .where(AssessmentSnapshot.assessment_id == assessment_id)
+            .where(
+                AssessmentSnapshot.assessment_id == assessment_id,
+                AssessmentSnapshot.workspace_id == workspace.workspace_id,
+            )
             .order_by(AssessmentSnapshot.captured_at.desc())
         ).all()
     )
@@ -199,7 +226,7 @@ def assessment_history_detail(
 @router.post("/assessments/compare", response_model=AssessmentComparisonRead)
 def compare_assessments(
     payload: AssessmentComparisonCreate,
-    actor: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    actor: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
     service: Annotated[ComparisonService, Depends(_comparison_service)],
 ) -> AssessmentComparisonRead:
     return service.compare(payload, actor)
@@ -208,10 +235,16 @@ def compare_assessments(
 @router.get("/assessment-comparisons/{comparison_id}", response_model=AssessmentComparisonRead)
 def get_comparison(
     comparison_id: UUID,
-    _actor: Annotated[User, Depends(require_roles(*_READ_ROLES))],
+    _actor: Annotated[User, Depends(require_workspace_roles(*_READ_ROLES))],
+    workspace: Annotated[ActiveWorkspaceContext, Depends(get_active_workspace)],
     db: Annotated[Session, Depends(get_db)],
 ) -> AssessmentComparisonRead:
-    row = db.get(AssessmentComparison, comparison_id)
+    row = db.scalar(
+        select(AssessmentComparison).where(
+            AssessmentComparison.id == comparison_id,
+            AssessmentComparison.workspace_id == workspace.workspace_id,
+        )
+    )
     if row is None:
         from app.core.exceptions import NotFoundError
 

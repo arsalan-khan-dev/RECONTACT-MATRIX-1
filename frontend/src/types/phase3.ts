@@ -125,10 +125,14 @@ export interface FindingRead {
   confidence?: "tentative" | "firm" | "confirmed" | null;
   confidence_basis?: string | null;
   origin?: "synthetic_fixture" | "authorized_import";
-  execution_mode: "synthetic" | "controlled_local" | "authorized_architecture";
+  execution_mode: "synthetic" | "controlled_local" | "authorized_architecture" | "authorized_config" | "authorized_live";
   source_profile_id?: string | null;
   source_fixture_id?: string | null;
   source_fixture_version?: string | null;
+  check_id?: string | null;
+  check_version?: string | null;
+  affected_url?: string | null;
+  observed_at?: string | null;
 }
 
 export interface FindingEvidenceRead {
@@ -139,7 +143,11 @@ export interface FindingEvidenceRead {
   description: string;
   provenance: string;
   origin?: "synthetic_fixture" | "authorized_import";
-  execution_mode: "synthetic" | "controlled_local" | "authorized_architecture";
+  execution_mode: "synthetic" | "controlled_local" | "authorized_architecture" | "authorized_config" | "authorized_live";
+  check_id?: string | null;
+  check_version?: string | null;
+  affected_url?: string | null;
+  observed_at?: string | null;
   integrity_hash: string | null;
   created_by: string;
   created_at: string;

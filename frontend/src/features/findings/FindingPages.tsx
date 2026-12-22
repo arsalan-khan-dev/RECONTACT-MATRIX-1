@@ -30,6 +30,7 @@ import type {
   FindingSeverity,
   FindingStatus,
 } from "../../types/phase3";
+import type { FindingScoreRead } from "../../types/phase4";
 
 const PAGE_SIZE = 10;
 const RiskDistributionCharts = lazy(() =>
@@ -306,6 +307,13 @@ function EvidenceCard({
             <Badge tone="info">{item.provenance.replaceAll("_", " ")}</Badge>
           </div>
           <p className="mt-2 text-xs text-text-secondary">{item.description}</p>
+          {(item.check_id || item.affected_url || item.observed_at) && (
+            <p className="mt-2 break-all text-[10px] text-text-muted">
+              {item.check_id ? `Check ${item.check_id}${item.check_version ? ` v${item.check_version}` : ""}` : "Check metadata unavailable"}
+              {item.affected_url ? ` · ${item.affected_url}` : ""}
+              {item.observed_at ? ` · ${new Date(item.observed_at).toLocaleString()}` : ""}
+            </p>
+          )}
           {item.integrity_hash && (
             <p className="mt-2 break-all font-mono text-[10px] text-text-muted">SHA-256 {item.integrity_hash}</p>
           )}
@@ -342,6 +350,11 @@ export function FindingDetailPage() {
   const detailQuery = useQuery({
     queryKey: ["finding", id],
     queryFn: () => apiClient.getFinding(id),
+    enabled: Boolean(id),
+  });
+  const scoresQuery = useQuery({
+    queryKey: ["finding-scores", id],
+    queryFn: () => apiClient.getFindingScores(id),
     enabled: Boolean(id),
   });
   const refresh = async () => {
@@ -396,6 +409,7 @@ export function FindingDetailPage() {
   }
 
   const finding = detailQuery.data;
+  const latestScore = scoresQuery.data?.[0] as (FindingScoreRead & { calculator_version?: string }) | undefined;
   const validTransitions = TRANSITIONS[finding.status].filter((candidate) => candidate !== "accepted_risk" || isAdmin);
   const actionErrorView = actionError ? (
     isForbidden(actionError) ? <PermissionDenied message="Your role is not permitted to perform this finding or evidence action." /> : (
@@ -435,11 +449,25 @@ export function FindingDetailPage() {
             <p><span className="text-text-muted">Risk score (recorded):</span> {finding.risk_score ?? "Not provided"}</p>
             <p><span className="text-text-muted">Reviewed:</span> {finding.reviewed_at ? new Date(finding.reviewed_at).toLocaleString() : "—"}</p>
           </div>
+          {latestScore && (
+            <div className="grid gap-3 text-xs sm:grid-cols-3">
+              <p><span className="text-text-muted">Latest CVSS:</span> {latestScore.cvss_version} · {latestScore.cvss_score} ({latestScore.cvss_severity})</p>
+              <p><span className="text-text-muted">Confidence:</span> {latestScore.confidence ?? "—"}</p>
+              <p><span className="text-text-muted">Calculator version:</span> <code>{latestScore.calculator_version ?? "—"}</code></p>
+            </div>
+          )}
           {finding.source_profile_id && finding.source_fixture_id && (
             <div className="grid gap-3 text-xs sm:grid-cols-3">
               <p><span className="text-text-muted">Source profile:</span> <code>{finding.source_profile_id}</code></p>
               <p><span className="text-text-muted">Fixture:</span> <code>{finding.source_fixture_id}</code></p>
               <p><span className="text-text-muted">Fixture version:</span> {finding.source_fixture_version ?? "—"}</p>
+            </div>
+          )}
+          {(finding.check_id || finding.affected_url || finding.observed_at) && (
+            <div className="grid gap-3 text-xs sm:grid-cols-3">
+              <p><span className="text-text-muted">Check:</span> <code>{finding.check_id ?? "—"} {finding.check_version ? `v${finding.check_version}` : ""}</code></p>
+              <p><span className="text-text-muted">Affected URL:</span> <code className="break-all">{finding.affected_url ?? "—"}</code></p>
+              <p><span className="text-text-muted">Observed:</span> {finding.observed_at ? new Date(finding.observed_at).toLocaleString() : "—"}</p>
             </div>
           )}
           <div><h2 className="mb-1 text-xs font-medium text-text-muted">Description</h2><p className="whitespace-pre-wrap text-sm text-text-primary">{finding.description}</p></div>

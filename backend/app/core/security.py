@@ -32,6 +32,7 @@ def create_access_token(
     *,
     subject: UUID,
     role: str,
+    auth_version: int = 1,
     settings: Settings,
 ) -> tuple[str, int]:
     """Generate a signed JWT access token and return (token, expires_in_seconds)."""
@@ -42,6 +43,7 @@ def create_access_token(
     payload: dict[str, Any] = {
         "sub": str(subject),
         "role": role,
+        "auth_version": auth_version,
         "type": "access",
         "iat": int(now.timestamp()),
         "exp": int(expires_at.timestamp()),
@@ -61,7 +63,7 @@ def decode_access_token(token: str, settings: Settings) -> dict[str, Any]:
             token,
             settings.JWT_SECRET_KEY,
             algorithms=[settings.JWT_ALGORITHM],
-            options={"require": ["sub", "exp", "iat", "type"]},
+            options={"require": ["sub", "exp", "iat", "type", "auth_version"]},
         )
     except InvalidTokenError as exc:
         raise AuthenticationError("Invalid or expired authentication token.") from exc
