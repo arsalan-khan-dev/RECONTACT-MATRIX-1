@@ -56,17 +56,33 @@ class AssessmentService:
             raise ConflictError("Target authorization confirmation is required.")
 
         if policy is None:
-            raise ConflictError("Target has no active approved scope policy to pin.")
+            raise ConflictError(
+                "Target has no active approved scope policy to pin.",
+                code="scope_policy_unavailable",
+            )
         if policy.target_id != target.id:
             raise ConflictError("Pinned scope policy does not belong to the target.")
         if policy.authorization_status == ScopeAuthorizationStatus.REVOKED:
-            raise ConflictError("Pinned scope policy authorization has been revoked.")
+            raise ConflictError(
+                "Pinned scope policy authorization has been revoked.",
+                code="scope_policy_revoked",
+            )
         if policy.expires_at.astimezone(UTC) <= datetime.now(UTC):
-            raise ConflictError("Pinned scope policy has expired.")
+            raise ConflictError(
+                "Pinned scope policy has expired.",
+                code="scope_policy_expired",
+            )
         if policy.authorization_status != ScopeAuthorizationStatus.APPROVED:
-            raise ConflictError("Pinned scope policy is not approved.")
+            raise ConflictError(
+                "Pinned scope policy is not approved.",
+                code="scope_policy_not_approved",
+            )
         if policy.policy_status != ScopePolicyStatus.ACTIVE:
-            raise ConflictError("Pinned scope policy is not active.")
+            raise ConflictError(
+                "Pinned scope policy is not active. Create a new assessment against the "
+                "currently active approved policy instead of silently rebinding this record.",
+                code="scope_policy_disabled",
+            )
         return target, policy
 
     def get_assessment(self, assessment_id: UUID) -> Assessment:

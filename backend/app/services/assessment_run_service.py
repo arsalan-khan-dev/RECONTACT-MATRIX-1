@@ -39,6 +39,7 @@ from app.repositories.scope_policy_repository import ScopePolicyRepository
 from app.repositories.target_repository import TargetRepository
 from app.schemas.assessment_run import (
     AssessmentRunCancellationRequest,
+    AssessmentRunControlRequest,
     AssessmentRunCreate,
     AssessmentRunDetailRead,
     AssessmentRunRead,
@@ -967,6 +968,105 @@ class AssessmentRunService:
                 "valid_until": valid_until.isoformat(),
                 "rationale_length": len(payload.rationale or ""),
             },
+            strict=True,
+        )
+        self.db.refresh(run)
+        return run
+
+    def pause_run(
+        self,
+        run_id,
+        payload: AssessmentRunControlRequest,
+        actor: User,
+    ) -> AssessmentRun:
+        run = self.runs.get_by_id_for_update(run_id)
+        if run is None:
+            raise NotFoundError("Assessment run not found.")
+        self._check_stale(
+            run=run,
+            expected_revision=payload.expected_revision,
+            expected_updated_at=payload.expected_updated_at,
+            actor=actor,
+        )
+        if run.status != AssessmentRunStatus.RUNNING:
+            raise ConflictError(
+                f"Cannot pause a run in {run.status.value} state.",
+                code="invalid_run_transition",
+            )
+
+        previous = run.status
+        now = datetime.now(UTC)
+        run.status = AssessmentRunStatus.PAUSED
+        run.paused_at = now
+        run.revision += 1
+        run.updated_at = now
+        self.runs.save(run)
+        self._record_event(
+            run=run,
+            event_type="run.paused",
+            previous_status=previous,
+            new_status=run.status,
+            actor=actor,
+            payload={"execution_mode": run.execution_mode, "revision": run.revision},
+        )
+        self.audit.record_event(
+            event_type="run.paused",
+            resource_type="assessment_run",
+            resource_id=str(run.id),
+            action="pause",
+            outcome=AuditOutcome.SUCCESS,
+            actor=actor,
+            correlation_id=run.correlation_id,
+            metadata={"revision": run.revision},
+            strict=True,
+        )
+        self.db.refresh(run)
+        return run
+
+    def resume_run(
+        self,
+        run_id,
+        payload: AssessmentRunControlRequest,
+        actor: User,
+    ) -> AssessmentRun:
+        run = self.runs.get_by_id_for_update(run_id)
+        if run is None:
+            raise NotFoundError("Assessment run not found.")
+        self._check_stale(
+            run=run,
+            expected_revision=payload.expected_revision,
+            expected_updated_at=payload.expected_updated_at,
+            actor=actor,
+        )
+        if run.status != AssessmentRunStatus.PAUSED:
+            raise ConflictError(
+                f"Cannot resume a run in {run.status.value} state.",
+                code="invalid_run_transition",
+            )
+
+        previous = run.status
+        now = datetime.now(UTC)
+        run.status = AssessmentRunStatus.RUNNING
+        run.revision += 1
+        run.updated_at = now
+        self.runs.save(run)
+        self._record_event(
+            run=run,
+            event_type="run.resumed",
+            previous_status=previous,
+            new_status=run.status,
+            actor=actor,
+            payload={"execution_mode": run.execution_mode, "revision": run.revision},
+        )
+        self.audit.record_event(
+            event_type="run.resumed",
+            resource_type="assessment_run",
+            resource_id=str(run.id),
+            action="resume",
+            outcome=AuditOutcome.SUCCESS,
+            actor=actor,
+            correlation_id=run.correlation_id,
+            metadata={"revision": run.revision},
             strict=True,
         )
         self.db.refresh(run)

@@ -112,6 +112,16 @@ class AssessmentRunCancellationRequest(BaseModel):
         return cleaned
 
 
+class AssessmentRunControlRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expected_revision: int | None = Field(
+        default=None,
+        validation_alias=AliasChoices("expected_revision", "revision"),
+    )
+    expected_updated_at: datetime | None = None
+
+
 class RunDispatchRead(BaseModel):
     id: UUID
     run_id: UUID

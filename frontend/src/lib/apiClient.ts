@@ -44,6 +44,7 @@ import type {
   AssessmentRunCreatePayload,
   AssessmentAdapterManifestRead,
   AssessmentRunCancellationPayload,
+  AssessmentRunControlPayload,
   AssessmentRunDetailRead,
   AssessmentRunRead,
   AssessmentRunSubmitPayload,
@@ -381,6 +382,16 @@ export const apiClient = {
     }),
   cancelAssessmentRun: (runId: string, payload: AssessmentRunCancellationPayload) =>
     request<AssessmentRunRead>(`/runs/${runId}/cancel`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  pauseAssessmentRun: (runId: string, payload: AssessmentRunControlPayload) =>
+    request<AssessmentRunRead>(`/runs/${runId}/pause`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  resumeAssessmentRun: (runId: string, payload: AssessmentRunControlPayload) =>
+    request<AssessmentRunRead>(`/runs/${runId}/resume`, {
       method: "POST",
       body: JSON.stringify(payload),
     }),

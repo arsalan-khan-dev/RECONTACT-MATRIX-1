@@ -17,6 +17,7 @@ from app.models.audit_log import AuditOutcome
 from app.models.user import User, UserRole
 from app.schemas.assessment_run import (
     AssessmentRunCancellationRequest,
+    AssessmentRunControlRequest,
     AssessmentRunCreate,
     AssessmentRunDetailRead,
     AssessmentRunRead,
@@ -151,6 +152,30 @@ def cancel_assessment_run(
 ) -> AssessmentRunRead:
     return AssessmentRunRead.model_validate(
         service._read(service.cancel_run(run_id, payload, actor=operator))
+    )
+
+
+@router.post("/runs/{run_id}/pause", response_model=AssessmentRunRead)
+def pause_assessment_run(
+    run_id: UUID,
+    payload: AssessmentRunControlRequest,
+    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
+) -> AssessmentRunRead:
+    return AssessmentRunRead.model_validate(
+        service._read(service.pause_run(run_id, payload, actor=operator))
+    )
+
+
+@router.post("/runs/{run_id}/resume", response_model=AssessmentRunRead)
+def resume_assessment_run(
+    run_id: UUID,
+    payload: AssessmentRunControlRequest,
+    operator: Annotated[User, Depends(require_roles(*_WRITE_ROLES))],
+    service: Annotated[AssessmentRunService, Depends(_get_assessment_run_service)],
+) -> AssessmentRunRead:
+    return AssessmentRunRead.model_validate(
+        service._read(service.resume_run(run_id, payload, actor=operator))
     )
 
 

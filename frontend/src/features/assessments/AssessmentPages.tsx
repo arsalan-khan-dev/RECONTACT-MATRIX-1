@@ -93,8 +93,10 @@ function ReviewDialog({
         </FormField>
         {decision === "approve" && (
           <p className="text-xs text-text-secondary">
-            Approval records the administrative decision; it does not initiate any automated
-            assessment activity.
+            Approval records the administrative decision for a governed synthetic or record-only
+            assessment. It does not create a run, activate a worker, or authorize live target
+            testing. External execution still requires separate approved authorization and scope
+            validation.
           </p>
         )}
         <div className="flex justify-end gap-2">
@@ -423,6 +425,7 @@ export function AssessmentDetailPage() {
     onSuccess: async () => {
       setReviewDecision(null);
       await refresh();
+      await detailQuery.refetch();
     },
     onError: setActionError,
   });
@@ -452,20 +455,35 @@ export function AssessmentDetailPage() {
   }
 
   const assessment = detailQuery.data;
+  const pinnedPolicyUsable =
+    assessment.pinned_scope_policy.authorization_status === "approved" &&
+    assessment.pinned_scope_policy.policy_status === "active" &&
+    new Date(assessment.pinned_scope_policy.expires_at).getTime() > Date.now();
+  const pinnedPolicyWarning = pinnedPolicyUsable
+    ? null
+    : "This assessment is pinned to a disabled, revoked, or expired scope policy. Its lifecycle and run planning are blocked. Preserve this assessment history and create a new assessment against the currently active approved policy; do not silently rebind it.";
   const actionErrorView = actionError ? (
     isForbidden(actionError) ? (
-      <PermissionDenied message="Your role is not permitted to perform this assessment action." />
+      <ErrorState
+        title="Approval Blocked"
+        message={errorText(actionError, "This user is not eligible to approve or reject the assessment.")}
+      />
     ) : (
       <ErrorState title="Lifecycle Action Failed" message={errorText(actionError, "Request failed.")} />
     )
   ) : null;
-  const canSubmit = canWrite && assessment.status === "draft";
+  const canSubmit = canWrite && pinnedPolicyUsable && assessment.status === "draft";
+  const makerCheckerBlocked =
+    isAdmin &&
+    assessment.status === "pending_approval" &&
+    (assessment.created_by === user?.id || assessment.submitted_by === user?.id);
   const canReview =
     isAdmin &&
     assessment.status === "pending_approval" &&
-    assessment.created_by !== user?.id &&
-    assessment.submitted_by !== user?.id;
-  const canStart = canWrite && assessment.status === "approved";
+    !makerCheckerBlocked;
+  const canApprove = canReview && pinnedPolicyUsable;
+  const canReject = canReview;
+  const canStart = canWrite && pinnedPolicyUsable && assessment.status === "approved";
   const canComplete = canWrite && assessment.status === "in_progress";
   const canCancel = canWrite && !["completed", "cancelled"].includes(assessment.status);
 
@@ -492,6 +510,18 @@ export function AssessmentDetailPage() {
         )}
       </div>
       {actionErrorView}
+      {makerCheckerBlocked && (
+        <div role="alert" className="rounded-lg border border-status-warning/40 bg-status-warning/10 px-4 py-3 text-xs text-status-warning">
+          Admin review is blocked by maker-checker separation: this Admin created or submitted the
+          assessment and cannot approve or reject it. A different Admin must review it. This is a
+          synthetic-safe record approval only; it does not authorize live target execution.
+        </div>
+      )}
+      {pinnedPolicyWarning && (
+        <div role="alert" className="rounded-lg border border-status-warning/40 bg-status-warning/10 px-4 py-3 text-xs text-status-warning">
+          {pinnedPolicyWarning}
+        </div>
+      )}
       <Card>
         <CardHeader><CardTitle>Assessment Lifecycle</CardTitle></CardHeader>
         <CardContent className="space-y-4">
@@ -505,15 +535,15 @@ export function AssessmentDetailPage() {
               <p><span className="text-text-muted">Cancellation reason:</span> {assessment.cancellation_reason}</p>
             )}
           </div>
-          {(canSubmit || canReview || canStart || canComplete || canCancel ||
-            (canWrite && ["approved", "in_progress"].includes(assessment.status))) && (
+          {(canSubmit || canApprove || canReject || canStart || canComplete || canCancel ||
+            (canWrite && pinnedPolicyUsable && ["approved", "in_progress"].includes(assessment.status))) && (
             <div className="flex flex-wrap gap-2 border-t border-border pt-3">
               {canSubmit && (
                 <Button size="sm" loading={lifecycleMutation.isPending} onClick={() => lifecycleMutation.mutate("submit")}>
                   Submit for approval
                 </Button>
               )}
-              {canWrite && ["approved", "in_progress"].includes(assessment.status) && (
+              {canWrite && pinnedPolicyUsable && ["approved", "in_progress"].includes(assessment.status) && (
                 <div className="flex flex-wrap items-end gap-2">
                   <label className="space-y-1 text-xs text-text-secondary">
                     Execution mode
@@ -567,7 +597,9 @@ export function AssessmentDetailPage() {
               )}
               {canReview && (
                 <>
-                  <Button size="sm" onClick={() => setReviewDecision("approve")}>Approve</Button>
+                  {canApprove && (
+                    <Button size="sm" onClick={() => setReviewDecision("approve")}>Approve</Button>
+                  )}
                   <Button size="sm" variant="danger" onClick={() => setReviewDecision("reject")}>Reject</Button>
                 </>
               )}

@@ -471,6 +471,28 @@ export function AssessmentRunDetailPage() {
       await refreshRun();
     },
   });
+  const pauseMutation = useMutation({
+    mutationFn: () =>
+      apiClient.pauseAssessmentRun(runId, {
+        expected_revision: runQuery.data?.revision ?? 1,
+        expected_updated_at: runQuery.data?.updated_at,
+      }),
+    onSuccess: async () => {
+      setActionMessage("Run paused.");
+      await refreshRun();
+    },
+  });
+  const resumeMutation = useMutation({
+    mutationFn: () =>
+      apiClient.resumeAssessmentRun(runId, {
+        expected_revision: runQuery.data?.revision ?? 1,
+        expected_updated_at: runQuery.data?.updated_at,
+      }),
+    onSuccess: async () => {
+      setActionMessage("Run resumed.");
+      await refreshRun();
+    },
+  });
 
   if (runQuery.isLoading) {
     return <LoadingSpinner label="Loading assessment run..." />;
@@ -591,6 +613,21 @@ export function AssessmentRunDetailPage() {
                   : "the server catalog does not explicitly enable authorized.https-config.v1."}
             </p>
           )}
+          {(run.status === "running" || run.status === "paused") &&
+            (user?.role === "admin" || user?.role === "analyst") && (
+              <div className="flex gap-2 border-t border-border pt-3">
+                {run.status === "running" && (
+                  <Button size="sm" loading={pauseMutation.isPending} onClick={() => { setActionMessage(null); pauseMutation.mutate(); }}>
+                    Pause run
+                  </Button>
+                )}
+                {run.status === "paused" && (
+                  <Button size="sm" loading={resumeMutation.isPending} onClick={() => { setActionMessage(null); resumeMutation.mutate(); }}>
+                    Resume run
+                  </Button>
+                )}
+              </div>
+            )}
           {["draft", "pending_approval", "approved", "queued", "running", "cancelling"].includes(run.status) &&
             (user?.role === "admin" || user?.role === "analyst") && (
               <div className="space-y-2 border-t border-border pt-3">
@@ -608,12 +645,12 @@ export function AssessmentRunDetailPage() {
                 </Button>
               </div>
             )}
-          {(submitMutation.isError || approveMutation.isError || dispatchMutation.isError || cancelMutation.isError) && (
+          {(submitMutation.isError || approveMutation.isError || dispatchMutation.isError || cancelMutation.isError || pauseMutation.isError || resumeMutation.isError) && (
             <ErrorState
               title="Run Action Failed"
               message={
-                (submitMutation.error || approveMutation.error || dispatchMutation.error || cancelMutation.error) instanceof Error
-                  ? ((submitMutation.error || approveMutation.error || dispatchMutation.error || cancelMutation.error) as Error).message
+                (submitMutation.error || approveMutation.error || dispatchMutation.error || cancelMutation.error || pauseMutation.error || resumeMutation.error) instanceof Error
+                  ? ((submitMutation.error || approveMutation.error || dispatchMutation.error || cancelMutation.error || pauseMutation.error || resumeMutation.error) as Error).message
                   : "Unable to update the run."
               }
             />

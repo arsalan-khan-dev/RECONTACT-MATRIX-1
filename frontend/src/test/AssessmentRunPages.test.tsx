@@ -270,6 +270,107 @@ describe("Assessment run pages", () => {
     expect(await screen.findByText("Access Restricted (403)")).toBeInTheDocument();
   });
 
+  it("shows pause and resume only in their valid running and paused states", async () => {
+    vi.spyOn(apiClient, "listAssessmentRunEvents").mockResolvedValue(EVENT_LIST);
+    vi.spyOn(apiClient, "getRunDispatchStatus").mockRejectedValue(
+      new ApiClientError("No dispatch outbox record exists for this run.", 404),
+    );
+
+    vi.spyOn(apiClient, "getAssessmentRun").mockResolvedValue({
+      ...RUN_DETAIL,
+      status: "running",
+      revision: 8,
+      updated_at: "2026-12-01T10:05:00Z",
+    });
+    const pauseSpy = vi.spyOn(apiClient, "pauseAssessmentRun").mockResolvedValue({
+      ...RUN_DETAIL,
+      status: "paused",
+      revision: 9,
+    });
+
+    await renderWithAuth(<AssessmentRunDetailPage />, {
+      role: "admin",
+      routePath: "/runs/:runId",
+      initialEntries: ["/runs/run-1"],
+    });
+
+    const pauseButton = await screen.findByRole("button", { name: "Pause run" });
+    expect(screen.queryByRole("button", { name: "Resume run" })).not.toBeInTheDocument();
+    await userEvent.setup().click(pauseButton);
+    await waitFor(() => {
+      expect(pauseSpy).toHaveBeenCalledWith("run-1", {
+        expected_revision: 8,
+        expected_updated_at: "2026-12-01T10:05:00Z",
+      });
+    });
+  });
+
+  it("shows resume for paused runs and no pause/resume controls for invalid states", async () => {
+    vi.spyOn(apiClient, "getAssessmentRun").mockResolvedValue({
+      ...RUN_DETAIL,
+      status: "paused",
+      revision: 9,
+    });
+    vi.spyOn(apiClient, "listAssessmentRunEvents").mockResolvedValue(EVENT_LIST);
+    vi.spyOn(apiClient, "getRunDispatchStatus").mockRejectedValue(
+      new ApiClientError("No dispatch outbox record exists for this run.", 404),
+    );
+    const resumeSpy = vi.spyOn(apiClient, "resumeAssessmentRun").mockResolvedValue({
+      ...RUN_DETAIL,
+      status: "running",
+      revision: 10,
+    });
+
+    const pausedView = await renderWithAuth(<AssessmentRunDetailPage />, {
+      role: "analyst",
+      routePath: "/runs/:runId",
+      initialEntries: ["/runs/run-1"],
+    });
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Resume run" }));
+    await waitFor(() => expect(resumeSpy).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: "Pause run" })).not.toBeInTheDocument();
+    pausedView.unmount();
+
+    vi.restoreAllMocks();
+    vi.spyOn(apiClient, "getAssessmentRun").mockResolvedValue({ ...RUN_DETAIL, status: "approved" });
+    vi.spyOn(apiClient, "listAssessmentRunEvents").mockResolvedValue(EVENT_LIST);
+    vi.spyOn(apiClient, "getRunDispatchStatus").mockRejectedValue(
+      new ApiClientError("No dispatch outbox record exists for this run.", 404),
+    );
+    await renderWithAuth(<AssessmentRunDetailPage />, {
+      role: "analyst",
+      routePath: "/runs/:runId",
+      initialEntries: ["/runs/run-1"],
+    });
+    expect(await screen.findAllByText("approved")).not.toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Pause run" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Resume run" })).not.toBeInTheDocument();
+  });
+
+  it("renders pause API errors without claiming acknowledgement", async () => {
+    vi.spyOn(apiClient, "getAssessmentRun").mockResolvedValue({
+      ...RUN_DETAIL,
+      status: "running",
+      revision: 8,
+    });
+    vi.spyOn(apiClient, "listAssessmentRunEvents").mockResolvedValue(EVENT_LIST);
+    vi.spyOn(apiClient, "getRunDispatchStatus").mockRejectedValue(
+      new ApiClientError("No dispatch outbox record exists for this run.", 404),
+    );
+    vi.spyOn(apiClient, "pauseAssessmentRun").mockRejectedValue(
+      new ApiClientError("Assessment run changed since it was loaded.", 409),
+    );
+
+    await renderWithAuth(<AssessmentRunDetailPage />, {
+      role: "admin",
+      routePath: "/runs/:runId",
+      initialEntries: ["/runs/run-1"],
+    });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Pause run" }));
+    expect(await screen.findByText("Assessment run changed since it was loaded.")).toBeInTheDocument();
+  });
+
   it("renders 403 and retryable error states on detail and list views", async () => {
     vi.spyOn(apiClient, "getAssessmentRun").mockRejectedValue(new ApiClientError("Forbidden", 403));
     const detail = await renderWithAuth(<AssessmentRunDetailPage />, {

@@ -162,6 +162,117 @@ describe("Assessment pages", () => {
     });
   });
 
+  it("blocks lifecycle actions and run planning for a stale disabled pinned policy", async () => {
+    const disabledDetail: AssessmentDetailRead = {
+      ...DETAIL,
+      status: "approved",
+      pinned_scope_policy: {
+        ...DETAIL.pinned_scope_policy,
+        authorization_status: "approved",
+        policy_status: "disabled",
+      },
+    };
+    vi.spyOn(apiClient, "getAssessment").mockResolvedValue(disabledDetail);
+    vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue(SUMMARY);
+
+    await renderWithAuth(<AssessmentDetailPage />, {
+      role: "admin",
+      routePath: "/assessments/:id",
+      initialEntries: ["/assessments/assessment-1"],
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /create a new assessment against the currently active approved policy/i,
+    );
+    expect(screen.queryByRole("button", { name: "Start record workflow" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Create .* run/i })).not.toBeInTheDocument();
+  });
+
+  it("shows the backend maker-checker error instead of hiding it as a generic 403", async () => {
+    vi.spyOn(apiClient, "getAssessment").mockResolvedValue(DETAIL);
+    vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue(SUMMARY);
+    vi.spyOn(apiClient, "reviewAssessment").mockRejectedValue(
+      new ApiClientError(
+        "Assessment creators and submitters cannot review it.",
+        403,
+        "authorization_error",
+      ),
+    );
+
+    await renderWithAuth(<AssessmentDetailPage />, {
+      role: "admin",
+      routePath: "/assessments/:id",
+      initialEntries: ["/assessments/assessment-1"],
+    });
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    await user.type(
+      within(screen.getByRole("dialog")).getByLabelText(/Review rationale/),
+      "Attempt by an eligible-looking Admin.",
+    );
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Approve" }),
+    );
+
+    expect(
+      await screen.findByText("Assessment creators and submitters cannot review it."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows maker-checker guidance and hides review actions for the submitting Admin", async () => {
+    const submittingAdminDetail: AssessmentDetailRead = {
+      ...DETAIL,
+      created_by: "user-analyst-1",
+      submitted_by: "user-admin-1",
+    };
+    vi.spyOn(apiClient, "getAssessment").mockResolvedValue(submittingAdminDetail);
+    vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue(SUMMARY);
+
+    await renderWithAuth(<AssessmentDetailPage />, {
+      role: "admin",
+      routePath: "/assessments/:id",
+      initialEntries: ["/assessments/assessment-1"],
+    });
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /maker-checker separation.*different Admin must review/i,
+    );
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+  });
+
+  it("refreshes an independent Admin approval into the approved status", async () => {
+    vi.spyOn(apiClient, "getAssessment")
+      .mockResolvedValueOnce(DETAIL)
+      .mockResolvedValue({ ...DETAIL, status: "approved" });
+    vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue(SUMMARY);
+    vi.spyOn(apiClient, "reviewAssessment").mockResolvedValue({
+      ...ASSESSMENT,
+      status: "approved",
+    });
+
+    await renderWithAuth(<AssessmentDetailPage />, {
+      role: "admin",
+      routePath: "/assessments/:id",
+      initialEntries: ["/assessments/assessment-1"],
+    });
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    await user.type(
+      within(screen.getByRole("dialog")).getByLabelText(/Review rationale/),
+      "Independent synthetic approval.",
+    );
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Approve" }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText("approved").length).toBeGreaterThan(0);
+    });
+  });
+
   it("shows admin review controls and approves pending assessments", async () => {
     vi.spyOn(apiClient, "getAssessment").mockResolvedValue(DETAIL);
     vi.spyOn(apiClient, "getAssessmentSummary").mockResolvedValue(SUMMARY);

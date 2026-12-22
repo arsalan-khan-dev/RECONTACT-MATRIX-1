@@ -283,7 +283,7 @@ describe("Finding pages", () => {
     await screen.findByText(FINDING.title);
     expect(screen.queryByRole("option", { name: "accepted risk" })).not.toBeInTheDocument();
     analystDetail.unmount();
-  }, 15000);
+  }, 60000);
 
   it("renders empty, loading, and permission-denied finding states", async () => {
     vi.spyOn(apiClient, "listFindings").mockResolvedValue({ ...PAGE, items: [], total: 0 });

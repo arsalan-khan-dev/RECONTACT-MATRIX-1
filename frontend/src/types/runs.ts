@@ -127,6 +127,11 @@ export interface RunDispatchPayload {
   plan_hash: string;
 }
 
+export interface AssessmentRunControlPayload {
+  expected_revision: number;
+  expected_updated_at?: string;
+}
+
 export interface PaginatedAssessmentRunsResponse {
   items: AssessmentRunRead[];
   total: number;
